@@ -3,13 +3,16 @@
 maintainer=""
 pkgname=firmware-oneplus-denniz-private
 pkgver=1
-pkgrel=0
+pkgrel=1
 pkgdesc="OnePlus Nord 2 5G Wi-Fi/BT firmware and per-unit calibration (private)"
 url="https://postmarketos.org"
 arch="aarch64"
 license="proprietary"
 options="!check !strip !archcheck !tracedeps"
 _fw="
+	BT_FW.cfg
+	soc3_0_ram_bt_1_1_hdr.bin
+	soc3_0_ram_bt_1a_1_hdr.bin
 	WIFI_RAM_CODE_soc3_0_1a_1.bin
 	conninfra.cfg
 	soc3_0_patch_wmmcu_1a_1_hdr.bin
@@ -32,6 +35,9 @@ package() {
 }
 
 sha512sums="
+87a1e3b1f31a7a2717992621eaad272d8ad7e2dca7346e7fcd583e70eb73d817bcfc32b51c322e19ccf575fa0ef3ea7f6279e3176abc4db0c5d49336b9971d05  BT_FW.cfg
+cdeaf4f6a6aa6ab35380be552601507cb3a77f36b63dcb6bd5fe470c24b23c242176e68f85bf87a0e9caca4c905046469854240bbd3759ab35f8adee035f629a  soc3_0_ram_bt_1_1_hdr.bin
+a3c39de36abba31adec6c2f79effaf29933ceb7c29f3943ddb55e7e1da4d8c6c30e5752919a21559eb32fac2919004c8133fbf56500a0480188802c97bd9ac43  soc3_0_ram_bt_1a_1_hdr.bin
 9ff6096c6491847a60a8ccd388553b01e5f77b571b925c38c989615dd1d1629f512c0450084d876e7da83831c0189eb5ec00adaa282a3bddd2af1b143be996c3  WIFI_RAM_CODE_soc3_0_1a_1.bin
 a8047b95c652ef9898d659b23b66334499d9e1bbce8dee810230cbb4c261d1f2b8d96be7537206ac81c2dfbe7d1fbbb3ad769763334b2d239619ef94bf288fa2  conninfra.cfg
 c4956cdbac529d868494944c4bfc84a59cef69b08854a2e4b98ef3660a8ad771ab901744b87bcf0353ea9dbe9d8aaad70d1b7d90460372213ff8f33dd33e92bd  soc3_0_patch_wmmcu_1a_1_hdr.bin
