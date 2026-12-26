@@ -1,0 +1,29 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts	2026-12-26 09:59:45.769796758 +0200
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts	2026-12-26 09:59:45.771444527 +0200
+@@ -3618,3 +3618,26 @@
+ 		vsram2-supply = <&mt_pmic_vsram_proc2_ldo_reg>;
+ 	};
+ };
++
++/*
++ * Volume keys, from the stock LK device tree: volume up is the MT6359
++ * "homekey" line (it reported KEY_HOME), volume down is GPIO155 (stock:
++ * EINT 155, falling edge, pull-up), not the matrix keypad.
++ */
++&{/pwrap@10026000/mt6359-pmic/keys/home-key} {
++	linux,keycodes = <115>;	/* KEY_VOLUMEUP */
++};
++
++/ {
++	gpio-keys {
++		compatible = "gpio-keys";
++
++		volume-down {
++			label = "Volume Down";
++			gpios = <&pio 155 1>;	/* GPIO_ACTIVE_LOW */
++			linux,code = <114>;	/* KEY_VOLUMEDOWN */
++			debounce-interval = <15>;
++			wakeup-source;
++		};
++	};
++};
