@@ -72,7 +72,7 @@ Run from the repository root on the development machine. The build host is `buil
 ### First setup and first build
 
 1. Install Git, Make, Python 3 and an SSH client locally. Confirm host access and verify the host key through a trusted channel. The host needs the pinned tools, pmaports checkout and device-specific inputs described in the [README](README.md). Do not put private inputs in this checkout.
-2. Run the checks below. Resolve every `doctor` failure before starting a build. The first build may ask for sudo or image account configuration in the terminal.
+2. Run the checks below. Resolve every `doctor` failure before starting a build. Run builds in an interactive terminal. Each pmbootstrap stage validates sudo on the shared SSH terminal before logging starts. During that stage, the runner requests noninteractive renewal once a minute for up to two hours. No renewal process runs between stages or after exit. Stay available for prompts: host policy can require reauthentication, and image account setup may need input.
 
 ```sh
 make help       # Show supported targets

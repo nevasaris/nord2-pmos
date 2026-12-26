@@ -14,7 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
-import shlex
+import select
 import shutil
 import subprocess
 import sys
@@ -693,21 +693,49 @@ def plan(ctx: Context, snapshot_path: Path, commit: str, dirty: bool, digest: st
 # Package builds
 
 
+SUDO_REFRESH_SECONDS = 60
+SUDO_REFRESH_LIMIT = 2 * 60 * 60
+
+
 def run_logged(ctx: Context, command: list[str], log_path: Path, interactive: bool = True) -> int:
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    if shutil.which("script") and sys.stdin.isatty():
-        shell_command = shlex.join(command)
-        result = subprocess.run(["script", "-q", "-e", "-c", shell_command, str(log_path)])
-        log_path.chmod(0o600)
-        return result.returncode
+    # Keep pmbootstrap on the SSH tty: a nested `script` creates a new sudo ticket per stage.
+    refresh = interactive and sys.stdin.isatty()
+    if refresh:
+        result = subprocess.run(["sudo", "-v"])
+        if result.returncode:
+            return result.returncode
+    started = time.monotonic()
+    due = started + SUDO_REFRESH_SECONDS
     with log_path.open("wb") as log_handle, subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        stdin=None if interactive else subprocess.DEVNULL,
+        stdin=sys.stdin if refresh else (None if interactive else subprocess.DEVNULL),
     ) as process:
+        os.fchmod(log_handle.fileno(), 0o600)
         assert process.stdout is not None
-        for line in process.stdout:
+        while True:
+            # Renew only while this stage runs, including silent kernel compilation.
+            if refresh:
+                now = time.monotonic()
+                if now >= started + SUDO_REFRESH_LIMIT or process.poll() is not None:
+                    refresh = False
+                elif now >= due:
+                    try:
+                        result = subprocess.run(["sudo", "-n", "-v"], stdin=subprocess.DEVNULL,
+                                                stderr=subprocess.DEVNULL, timeout=10)
+                        refresh = result.returncode == 0
+                    except subprocess.TimeoutExpired:
+                        refresh = False
+                    if not refresh:
+                        print("sudo refresh unavailable; watch for terminal prompts", file=sys.stderr)
+                    due = now + SUDO_REFRESH_SECONDS
+                if refresh and not select.select([process.stdout], [], [], max(0, due - now))[0]:
+                    continue
+            line = process.stdout.read1(65536)
+            if not line:
+                break
             if hasattr(sys.stdout, "buffer"):
                 sys.stdout.buffer.write(line)
                 sys.stdout.buffer.flush()

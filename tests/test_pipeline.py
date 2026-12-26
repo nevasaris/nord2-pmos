@@ -12,6 +12,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import gzip
 import io
 
@@ -494,6 +495,36 @@ class PairVerifierUnitTests(unittest.TestCase):
 
 
 class CommandFailureTests(unittest.TestCase):
+    def test_interactive_build_shares_tty_and_refreshes_without_prompting(self):
+        import pty
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "build.log"
+            master, slave = pty.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, slave)
+            command = [sys.executable, "-c", "import os; print(os.ttyname(0), flush=True)"]
+            with (os.fdopen(os.dup(slave)) as terminal, patch.object(sys, "stdin", terminal),
+                  patch.object(sys, "stdout", io.StringIO()), patch.object(subprocess, "run") as sudo,
+                  patch.object(remote_ops, "time") as clock):
+                clock.monotonic.side_effect = [0, 61, 7201]
+                sudo.return_value.returncode = 0
+                self.assertEqual(remote_ops.run_logged(None, command, log), 0)
+            self.assertEqual(sudo.call_args_list[0].args[0], ["sudo", "-v"])
+            self.assertEqual(sudo.call_count, 2)
+            for call in sudo.call_args_list[1:]:
+                self.assertEqual(call.args[0], ["sudo", "-n", "-v"])
+                self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
+            self.assertEqual(log.read_text().strip(), os.ttyname(slave))
+            self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+
+    def test_failed_validation_does_not_launch_build(self):
+        with (tempfile.TemporaryDirectory() as tmp, patch.object(sys.stdin, "isatty", return_value=True),
+              patch.object(subprocess, "run") as sudo):
+            sudo.return_value.returncode = 1
+            self.assertEqual(remote_ops.run_logged(None, ["must-not-run"], Path(tmp) / "log"), 1)
+            sudo.assert_called_once_with(["sudo", "-v"])
+
     def test_run_logged_preserves_exit_status_and_writes_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             ctx = FakeContext(Path(tmp))
@@ -504,7 +535,7 @@ class CommandFailureTests(unittest.TestCase):
             buffer = _io.StringIO()
             with redirect_stdout(buffer):
                 rc = remote_ops.run_logged(
-                    ctx, [sys.executable, "-c", "print('boom'); raise SystemExit(7)"], log_path
+                    ctx, [sys.executable, "-c", "print('boom'); raise SystemExit(7)"], log_path, interactive=False
                 )
             self.assertEqual(rc, 7)
             self.assertIn("boom", log_path.read_text())
