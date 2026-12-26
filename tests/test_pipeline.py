@@ -460,6 +460,67 @@ class PairVerifierUnitTests(unittest.TestCase):
             ["lib/modules/7.3.3-oneplus-denniz/kernel/drivers/md/dm-mod.ko", "TRAILER!!!"],
         )
 
+    def test_pair_matches_filesystem_labels_by_uuid_not_gpt_name(self):
+        module = self.load_module()
+        boot = {"cmdline": "pmos_boot_uuid=ABCD pmos_root_uuid=1234",
+                "kernel": b"Linux version test ", "ramdisk": b"070701"}
+        partitions = [{"name": "primary", "offset": offset, "size": 4096}
+                      for offset in (4096, 8192)]
+        labels = {4096: "UUID=1234\nLABEL=pmOS_root", 8192: "UUID=abcd\nLABEL=pmOS_boot"}
+
+        def run(command, **kwargs):
+            output = labels[int(command[command.index("-O") + 1])] if "-O" in command else ""
+            return subprocess.CompletedProcess(command, 0, output, "")
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(module, "parse_boot_image", return_value=boot),
+              patch.object(module, "parse_gpt", return_value=partitions),
+              patch.object(module.shutil, "which", return_value="blkid"),
+              patch.object(subprocess, "run", side_effect=run),
+              patch.object(module, "parse_cpio") as cpio,
+              patch.object(module, "extract_partition") as extract,
+              patch.object(module, "_debugfs_read", return_value="ID=postmarketos") as os_release,
+              patch.object(module, "_debugfs_list", return_value=["test"])):
+            path = Path(tmp)
+            (path / "modules-initfs").write_text("dm-mod\n")
+            root = path / "root.img"
+            root.touch()
+            for prefix in ("lib", "usr/lib"):
+                cpio.return_value = [f"{prefix}/modules/test/kernel/drivers/md/dm-mod.ko"]
+                module.verify_pair(path / "boot.img", root, path)
+                self.assertEqual(extract.call_args.args[1], partitions[0])
+            os_release.return_value = "ID=alpine\nNAME=postmarketOS"
+            with self.assertRaises(module.VerificationError):
+                module.verify_pair(path / "boot.img", root, path)
+            os_release.return_value = "ID=postmarketos"
+            for wrong in ("UUID=abcd\nLABEL=pmOS_root", "UUID=abcd", "UUID=1234\nLABEL=pmOS_boot"):
+                labels[8192] = wrong
+                with self.subTest(wrong=wrong), self.assertRaises(module.VerificationError):
+                    module.verify_pair(path / "boot.img", root, path)
+
+    def test_debugfs_list_reads_name_not_gid(self):
+        module = self.load_module()
+        listing = "/4234/040755/0/0/.//\n/3331/040755/0/0/..//\n/4235/040755/0/0/7.3.3-oneplus-denniz//\n"
+        with (patch.object(module.shutil, "which", return_value="debugfs"),
+              patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listing, ""))):
+            self.assertEqual(module._debugfs_list(Path("root.img"), "/usr/lib/modules"),
+                             ["7.3.3-oneplus-denniz"])
+
+    def test_os_release_follows_only_standard_nura_symlink(self):
+        module = self.load_module()
+        replies = {"cat /etc/os-release": "", "cat /usr/lib/os-release": 'ID="nura"\n',
+                   "stat /etc/os-release": 'Fast link dest: "../usr/lib/os-release"\n'}
+
+        def run(command, **kwargs):
+            return subprocess.CompletedProcess(command, 0, replies[command[2]], "")
+
+        with (patch.object(module.shutil, "which", return_value="debugfs"),
+              patch.object(subprocess, "run", side_effect=run)):
+            self.assertEqual(module.root_os_id(Path("root.img")), "nura")
+            replies["stat /etc/os-release"] = 'Fast link dest: "../other"\n'
+            with self.assertRaises(module.VerificationError):
+                module.root_os_id(Path("root.img"))
+
     def test_gpt_parser_rejects_missing_header(self):
         module = self.load_module()
         with tempfile.NamedTemporaryFile(delete=False) as handle:

@@ -17,7 +17,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import uuid as uuidlib
 
 MAX_IMAGE = 128 * 1024**2
 
@@ -128,21 +127,7 @@ def parse_gpt(image_path: Path, sector_size: int) -> list[dict]:
     return partitions
 
 
-def _ext4_uuid_from_stream(stream, offset: int) -> str | None:
-    stream.seek(offset + 1024)
-    superblock = stream.read(128)
-    if len(superblock) < 128:
-        return None
-    if struct.unpack_from("<H", superblock, 0x38)[0] != 0xEF53:
-        return None
-    return str(uuidlib.UUID(bytes=superblock[0x68:0x78]))
-
-
-def partition_filesystem_uuid(image_path: Path, partition: dict) -> str:
-    with image_path.open("rb") as stream:
-        value = _ext4_uuid_from_stream(stream, partition["offset"])
-    if value:
-        return value
+def partition_filesystem(image_path: Path, partition: dict) -> tuple[str, str]:
     blkid = shutil.which("blkid")
     require(blkid is not None, f"cannot identify filesystem UUID of {partition['name']} (no blkid)")
     result = subprocess.run(
@@ -153,21 +138,35 @@ def partition_filesystem_uuid(image_path: Path, partition: dict) -> str:
     values = dict(
         line.split("=", 1) for line in result.stdout.splitlines() if "=" in line
     )
-    if result.returncode != 0 or "UUID" not in values:
-        raise VerificationError(f"cannot identify filesystem UUID of {partition['name']}")
-    return values["UUID"].lower()
+    if result.returncode != 0 or not values.get("UUID"):
+        raise VerificationError(f"cannot identify filesystem UUID at offset {partition['offset']}")
+    return values["UUID"].lower(), values.get("LABEL", "")
 
 
-def _debugfs_extract(partition_file: Path, path: str) -> str | None:
+def _debugfs_read(partition_file: Path, command: str) -> str | None:
     debugfs = shutil.which("debugfs")
     require(debugfs is not None, "debugfs (e2fsprogs) is required for root filesystem checks")
     result = subprocess.run(
-        [debugfs, "-R", f"cat {path}", str(partition_file)],
+        [debugfs, "-R", command, str(partition_file)],
         capture_output=True, text=True,
     )
     if result.returncode != 0 or "File not found" in result.stderr:
         return None
     return result.stdout
+
+
+def root_os_id(root_file: Path) -> str:
+    release = _debugfs_read(root_file, "cat /etc/os-release")
+    if not release:
+        # debugfs cat does not follow the standard os-release symlink.
+        stat = _debugfs_read(root_file, "stat /etc/os-release") or ""
+        require('Fast link dest: "../usr/lib/os-release"' in stat, "cannot resolve /etc/os-release")
+        release = _debugfs_read(root_file, "cat /usr/lib/os-release")
+    ids = re.findall(r"^ID=(.*)$", release or "", re.MULTILINE)
+    require(len(ids) == 1, "missing or ambiguous OS ID in os-release")
+    match = re.fullmatch(r'''(["']?)(postmarketos|nura)\1''', ids[0])
+    require(match is not None, "root filesystem is not postmarketOS/Nura")
+    return match.group(2)
 
 
 def _debugfs_list(partition_file: Path, path: str) -> list[str]:
@@ -186,8 +185,8 @@ def _debugfs_list(partition_file: Path, path: str) -> list[str]:
             continue
         fields = line.split("/")
         # /inode/mode/uid/gid/name/size/
-        if len(fields) >= 7 and fields[4] not in (".", ".."):
-            names.append(fields[4])
+        if len(fields) >= 7 and fields[5] not in ("", ".", ".."):
+            names.append(fields[5])
     return names
 
 
@@ -244,22 +243,24 @@ def verify_pair(
     partitions = parse_gpt(root, sector_size)
     by_uuid = {}
     for partition in partitions:
-        value = partition_filesystem_uuid(root, partition)
-        by_uuid[value] = partition
+        value, label = partition_filesystem(root, partition)
+        require(value not in by_uuid, f"duplicate filesystem UUID {value}")
+        by_uuid[value] = (partition, label)
     require(boot_uuid in by_uuid, "pmos_boot UUID in cmdline not found in root image partitions")
     require(root_uuid in by_uuid, "pmos_root UUID in cmdline not found in root image partitions")
-    boot_part = by_uuid[boot_uuid]
-    root_part = by_uuid[root_uuid]
-    require("boot" in boot_part["name"].lower(), "pmos_boot UUID points at unexpected partition name")
-    require("root" in root_part["name"].lower(), "pmos_root UUID points at unexpected partition name")
-    notes.append(f"root image GPT: {len(partitions)} partitions, UUIDs match cmdline")
+    # pmbootstrap may name both GPT entries 'primary'; roles are filesystem labels.
+    _, boot_label = by_uuid[boot_uuid]
+    root_part, root_label = by_uuid[root_uuid]
+    require(boot_label == "pmOS_boot", "pmos_boot UUID does not identify filesystem label pmOS_boot")
+    require(root_label == "pmOS_root", "pmos_root UUID does not identify filesystem label pmOS_root")
+    notes.append(f"root image GPT: {len(partitions)} partitions, pmOS_boot and pmOS_root UUIDs match cmdline")
 
     release = kernel_release(boot_info["kernel"])
     notes.append(f"kernel release: {release}")
 
     ramdisk_bytes = decompress_ramdisk(boot_info["ramdisk"])
     cpio_names = parse_cpio(ramdisk_bytes)
-    module_prefix = f"lib/modules/{release}/"
+    module_prefix = (f"lib/modules/{release}/", f"usr/lib/modules/{release}/")
     initramfs_modules = [
         name for name in cpio_names
         if name.startswith(module_prefix) and (name.endswith(".ko") or ".ko." in name)
@@ -285,12 +286,7 @@ def verify_pair(
     with tempfile.TemporaryDirectory() as tmp:
         root_file = Path(tmp) / "root-partition.img"
         extract_partition(root, root_part, root_file)
-        os_release = _debugfs_extract(root_file, "/etc/os-release")
-        require(os_release is not None, "root filesystem has no /etc/os-release")
-        require(
-            "postmarketos" in os_release.lower() or "postmarketOS" in os_release,
-            "root filesystem is not postmarketOS",
-        )
+        os_id = root_os_id(root_file)
         module_dirs = _debugfs_list(root_file, "/usr/lib/modules")
         require(release in module_dirs, f"root filesystem lacks /usr/lib/modules/{release}")
         release_entries = _debugfs_list(root_file, f"/usr/lib/modules/{release}")
@@ -299,7 +295,7 @@ def verify_pair(
             any("dm" in name.lower() and ".ko" in name for name in initramfs_modules),
             "no device-mapper module found for the kernel release",
         )
-    notes.append("root filesystem: postmarketOS with matching modules directory")
+    notes.append(f"root filesystem: {os_id} with matching modules directory")
 
     if kernel_config is not None:
         values = kernel_config_values(kernel_config)
