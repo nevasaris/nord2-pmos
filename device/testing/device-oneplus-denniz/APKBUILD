@@ -2,7 +2,7 @@
 maintainer=""
 pkgname=device-oneplus-denniz
 pkgver=0.4
-pkgrel=0
+pkgrel=2
 pkgdesc="OnePlus Nord 2 5G (DN2103)"
 url="https://postmarketos.org"
 arch="aarch64"
@@ -14,6 +14,7 @@ depends="
 	linux-oneplus-denniz
 	mkbootimg
 	postmarketos-base
+	agetty
 	systemd-logind
 	bluez
 	iw
@@ -51,7 +52,7 @@ package() {
 	install -Dm644 "$srcdir/denniz-sshd.conf" \
 		"$pkgdir/etc/ssh/sshd_config.d/10-$pkgname.conf"
 	install -Dm644 "$srcdir/denniz-ssh-wlan.nft" \
-		"$pkgdir/etc/nftables.d/60_$pkgname-ssh-wlan.nft"
+		"$pkgdir/etc/nftables.d/49_$pkgname-ssh-wlan.nft"
 }
 
 sha512sums="
@@ -62,7 +63,7 @@ e3eae09e9cfe5082d348e4771a92e4d000cb016ac9d6fdcdbe4f1a7748854ba84ac54f1a90c1270c
 08c09fd5a020cdcda53733b3e785c68ed7e2ffbe571070f718496f3ff53e4ea5743a0fa1b4f4559a89895425fc2f8cbfd317e1a79e0c1b3bd7282b590c7f8b88  modprobe.conf
 6f15fcc0febe6a7b37c960153866422ed8daa3ca5cc83470e83de3948842ccb314f1411c5f2bf28586b93a810756fe8b7e5e83811b52dd4087a054102324b28c  denniz-regdb.files
 d376d11caf1acf8dbff0b366bd592630365678ede048fa7eec6072d16968da5be626f352731e4bc31d7d6daf9f1eb830e5dcbb8b83bb6e624448e96b5927c8ed  denniz-sshd.conf
-749f6bada8437f33a72a914718282fee3492b6c3d151d4224c0f26f60eca7c5c0893f4bb012476647fec4078ed65663a9508d70767233b16b0b90721ce182002  denniz-ssh-wlan.nft
+fd0ede1e611928ff1f5ccae916e16a38d088cc719d90da0cf1011c7a32c812ec16a566a84e7174131bf1f74d12018cffbde122ace9d3680c1d2f0cddb74eaaa5  denniz-ssh-wlan.nft
 bae91975b1110d8c02aaf3695065d8bf3a30d0bfb83b6a3c6a6f0fe5abbb87f5b3fe7646c35f2672ac9f37f87e863cf76505cc41b9c82c327025d51fbf258a5b  denniz-lk.dtb
 dc86053022d9739159447065df55af8851d02501c761ea7dfe31f1efdd5dd31ddf7e15a59404e5555752c8434bfa062961dd5e736ecad1927e60266198e6f7f3  denniz-recovery.dtbo
 "
