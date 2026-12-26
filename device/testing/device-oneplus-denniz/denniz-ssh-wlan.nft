@@ -1,0 +1,5 @@
+table inet filter {
+	chain input {
+		iifname "wlan*" tcp dport ssh accept comment "accept SSH on wlan* (key-only, see sshd_config.d)"
+	}
+}
