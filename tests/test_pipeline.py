@@ -197,6 +197,27 @@ def fake_files(device_payload=b"device", linux_payload=b"linux", firmware_payloa
     }
 
 
+class PackageLookupTests(unittest.TestCase):
+    def test_find_only_fresh_exact_apk_in_arch_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = FakeContext(Path(tmp))
+            ctx.work = ctx.root / "work"
+            directory = ctx.work / "packages/edge/aarch64"
+            directory.mkdir(parents=True)
+            package = "firmware-oneplus-denniz-private"
+            recipe = apkbuild.parse(REPO / "device/testing" / package / "APKBUILD")
+            target = directory / f"{package}-{recipe.version}.apk"
+            target.touch()
+            started = target.stat().st_mtime
+            self.assertEqual(remote_ops._locate_apk(ctx, package, recipe, started), target)
+
+            os.utime(target, (started - 10, started - 10))
+            for version in (recipe.version + "0", "9" + recipe.version):
+                (directory / f"{package}-{version}.apk").touch()
+            with self.assertRaisesRegex(PipelineError, "no freshly built APK"):
+                remote_ops._locate_apk(ctx, package, recipe, started)
+
+
 class DecisionTests(unittest.TestCase):
     def seed_state(self, ctx, files):
         decision = remote_ops.compute_decision(ctx, files)

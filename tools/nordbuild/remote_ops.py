@@ -719,7 +719,7 @@ def run_logged(ctx: Context, command: list[str], log_path: Path, interactive: bo
 
 
 def _locate_apk(ctx: Context, package: str, recipe: apkbuild.Apkbuild, started: float) -> Path:
-    pattern = f"{recipe.pkgname}-{recipe.pkgver}-r{recipe.pkgrel}.*.apk"
+    pattern = f"{recipe.pkgname}-{recipe.version}.apk"
     packages_dir = ctx.work / "packages"
     candidates = [
         path for path in packages_dir.rglob(pattern)
