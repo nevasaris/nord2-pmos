@@ -2,3 +2,6 @@
 /device/testing/device-oneplus-denniz/denniz-recovery.dtbo
 /device/testing/firmware-oneplus-denniz-private/*
 !/device/testing/firmware-oneplus-denniz-private/APKBUILD
+/pipeline.conf
+__pycache__/
+*.pyc

@@ -1,0 +1,18 @@
+# Nord 2 build pipeline local overrides.
+# Copy to pipeline.conf (gitignored) and edit values as needed.
+# Credentials are never stored here; SSH uses your normal client configuration.
+
+ssh_host = build-host.example.invalid
+ssh_user = builder
+ssh_port = 22
+remote_root = ~/nord2-work/denniz-pipeline
+manual_root = ~/nord2-work/denniz-port
+pmbootstrap_script = ~/nord2-work/denniz-port/pmbootstrap-3.13.1/pmbootstrap.py
+donor_dir = ~/nord2-work/denniz-console/build
+pmbootstrap_version = 3.13.1
+pmaports_commit = 9fdaf1a49587971957722829c0386a71909c6b66
+min_free_gb = 30
+# 0 means "use all host CPUs".
+jobs = 0
+# auto uses ccache only when the build host has it; off disables it.
+ccache = auto
