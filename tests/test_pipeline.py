@@ -425,6 +425,85 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual((final / "manifest.json").stat().st_mode & 0o777, 0o600)
 
 
+class ArchivedKernelConfigTests(unittest.TestCase):
+    """The archived kernel.config is the one of the kernel in boot.img, never a development one."""
+
+    BUILT = b"CONFIG_SMP=y\nCONFIG_SYN_COOKIES=y\nCONFIG_INPUT_UINPUT=m\nCONFIG_UHID=m\n"
+    STALE = b"CONFIG_SMP=y\n# CONFIG_SYN_COOKIES is not set\n"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.ctx = FakeContext(self.root)
+        self.ctx.artifacts.mkdir()
+        self.ctx.pmb_cmd = lambda *args, **kwargs: list(args)
+        self.ctx.package_dir("device-oneplus-denniz").mkdir(parents=True)
+        # what earlier `make dtb` runs leave behind
+        (self.ctx.kernel_dev / "out").mkdir(parents=True)
+        (self.ctx.kernel_dev / "out/.config").write_bytes(self.STALE)
+
+    def boot_image(self, config: bytes | None) -> Path:
+        kernel = b"Linux version 7.3.3-test (x)\0"
+        if config is not None:
+            kernel += b"IKCFG_ST" + gzip.compress(config) + b"IKCFG_ED"
+        kernel = gzip.compress(kernel)
+        header = bytearray(2048)
+        header[:8] = b"ANDROID!"
+        struct.pack_into("<10I", header, 8, len(kernel), 0, 0, 0, 0, 0, 0, 2048, 2, 0)
+        path = self.root / "boot.img"
+        path.write_bytes(bytes(header) + kernel)
+        return path
+
+    def make_image(self, boot: Path) -> int:
+        from nordbuild import kernel_dev, verify
+
+        with patch.object(remote_ops, "build_packages", return_value=({}, {"packages": []})), \
+             patch.object(remote_ops, "run_logged", return_value=0), \
+             patch.object(remote_ops, "_toolchain_digest", return_value="t"), \
+             patch.object(remote_ops, "_find_export_image", return_value=boot), \
+             patch.object(kernel_dev, "compiler_version", return_value="cc"), \
+             patch.object(kernel_dev, "linux_inputs_info",
+                          return_value={"patches_digest": "p", "localversion": "-test"}), \
+             patch.object(verify, "verify_pair", return_value=["PASS: fixture"]) as pair, \
+             patch("builtins.print"):
+            result = remote_ops.make_image(self.ctx, {}, "build", "commit", False, "digest")
+            self.verified_configs = [call.args[4].read_bytes() for call in pair.call_args_list]
+            return result
+
+    def test_config_comes_from_the_built_kernel(self):
+        self.assertEqual(self.make_image(self.boot_image(self.BUILT)), 0)
+        final = self.ctx.artifacts / "build"
+        self.assertEqual((final / "kernel.config").read_bytes(), self.BUILT)
+        self.assertEqual(self.verified_configs, [self.BUILT])
+        manifest = json.loads((final / "manifest.json").read_text())
+        digest = hashlib.sha256(self.BUILT).hexdigest()
+        self.assertEqual(manifest["kernel_config_sha256"], digest)
+        self.assertEqual(manifest["kernel_state"]["config_sha256"], digest)
+
+    def test_missing_embedded_config_fails_instead_of_guessing(self):
+        self.assertEqual(self.make_image(self.boot_image(None)), 1)
+        manifest = json.loads((self.ctx.artifacts / "build/manifest.json").read_text())
+        self.assertIn("no embedded configuration", manifest["error"])
+        self.assertFalse((self.ctx.artifacts / "latest-verified").exists())
+
+    def test_verify_rejects_an_archive_with_another_config(self):
+        from nordbuild import verify
+
+        for config, expected in ((self.BUILT, 0), (self.STALE, 1)):
+            directory = self.ctx.artifacts / f"archive{expected}"
+            directory.mkdir()
+            (directory / "manifest.json").write_text('{"kind": "image"}')
+            (directory / "boot.img").write_bytes(self.boot_image(self.BUILT).read_bytes())
+            (directory / "kernel.config").write_bytes(config)
+            (directory / "SHA256SUMS").write_text(f"{hashlib.sha256(config).hexdigest()}  kernel.config\n")
+            with patch.object(verify, "verify_pair", return_value=["PASS: fixture"]), \
+                 patch("builtins.print") as output:
+                self.assertEqual(remote_ops.verify_build(self.ctx, directory.name), expected)
+            if expected:
+                self.assertIn("kernel.config is not", output.call_args_list[-1].args[0])
+
+
 class PairVerifierUnitTests(unittest.TestCase):
     def load_module(self):
         import importlib.util

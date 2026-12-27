@@ -759,37 +759,6 @@ def _locate_apk(ctx: Context, package: str, recipe: apkbuild.Apkbuild, started: 
     return candidates[0]
 
 
-def _capture_kernel_config(ctx: Context, package: str, build_started: float) -> None:
-    if package != "linux-oneplus-denniz":
-        return
-    config_candidates = list(ctx.work.glob("chroot_buildroot_*/home/pmos/build/src/linux-*/.config"))
-    config_candidates = [path for path in config_candidates if path.is_file()]
-    if not config_candidates:
-        return
-    newest = max(config_candidates, key=lambda path: path.stat().st_mtime)
-    if newest.stat().st_mtime < build_started - 5:
-        return
-    target = ctx.kernel_dev / "release.config"
-    atomic_write(target, newest.read_bytes(), 0o600)
-    defconfig_candidates = [
-        path.parent / "arch/arm64/configs/denniz_defconfig"
-        for path in config_candidates
-        if (path.parent / "arch/arm64/configs/denniz_defconfig").is_file()
-    ]
-    defconfig_sha = None
-    if defconfig_candidates:
-        defconfig_file = max(defconfig_candidates, key=lambda path: path.stat().st_mtime)
-        atomic_write(ctx.kernel_dev / "release.defconfig", defconfig_file.read_bytes(), 0o600)
-        defconfig_sha = sha256_file(ctx.kernel_dev / "release.defconfig")
-    atomic_json(ctx.kernel_dev / "release.config.json", {
-        "source": str(newest),
-        "sha256": sha256_file(target),
-        "defconfig_sha256": defconfig_sha,
-        "captured_at": time.time(),
-    })
-    print(f"captured kernel config ({target.stat().st_size} bytes)")
-
-
 def build_packages(
     ctx: Context,
     files: dict[str, bytes],
@@ -880,7 +849,6 @@ def build_packages(
         apk_path = _locate_apk(ctx, package, recipe, started)
         apk_rel = str(apk_path.relative_to(ctx.root))
         apk_sha = sha256_file(apk_path)
-        _capture_kernel_config(ctx, package, started)
         entry = {
             "package": package,
             "version": recipe.version,
@@ -986,18 +954,6 @@ def _find_export_image(export_dir: Path, name: str) -> Path:
     return resolved
 
 
-def _select_kernel_config(ctx: Context) -> Path:
-    release_config = ctx.kernel_dev / "release.config"
-    if release_config.is_file():
-        return release_config
-    dev_config = ctx.kernel_dev / "out" / ".config"
-    if dev_config.is_file():
-        return dev_config
-    raise PipelineError(
-        "no captured kernel config available; rebuild the linux package so it can be captured"
-    )
-
-
 def make_image(
     ctx: Context,
     files: dict[str, bytes],
@@ -1064,21 +1020,24 @@ def make_image(
 
         boot_img = _find_export_image(export_dir, "boot.img")
         root_img = _find_export_image(export_dir, "oneplus-denniz.img")
-        config_path = _select_kernel_config(ctx)
-        manifest["kernel_config_sha256"] = sha256_file(config_path)
 
         from . import kernel_dev
         from . import verify as pair_verify
 
+        # Only the kernel itself knows its configuration: abuild deletes the build tree, and
+        # the development tree may be at another revision.
+        config_path = log_dir / "kernel.config"
+        atomic_write(config_path, pair_verify.boot_kernel_config(boot_img), 0o600)
+        manifest["kernel_config_sha256"] = sha256_file(config_path)
+
         release = pair_verify.boot_kernel_release(boot_img)
         manifest["kernel_release"] = release
         linux_info = kernel_dev.linux_inputs_info(files)
-        defconfig_path = ctx.kernel_dev / "release.defconfig"
         compiler = kernel_dev.compiler_version(ctx)
         manifest["kernel_state"] = {
             "release": release,
             "config_sha256": manifest["kernel_config_sha256"],
-            "defconfig_sha256": sha256_file(defconfig_path) if defconfig_path.is_file() else None,
+            "defconfig_sha256": None,  # not recorded, so `make module` refuses an image as BASE
             "compiler_version": compiler,
             "patches_digest": linux_info["patches_digest"],
             "localversion": linux_info["localversion"],
@@ -1155,6 +1114,8 @@ def verify_build(ctx: Context, build_id: str) -> int:
 
     log_path = ctx.logs / f"verify-{build_id}-{int(time.time())}.log"
     try:
+        if config.read_bytes() != pair_verify.boot_kernel_config(boot):
+            raise PipelineError("kernel.config is not the configuration of the kernel in boot.img")
         checks = pair_verify.verify_pair(ctx, boot, root, device_dir, config, log_path)
     except (PipelineError, OSError, ValueError) as error:
         print(f"FAIL: {error}")
