@@ -1,0 +1,1136 @@
+diff --git a/drivers/thermal/mediatek/lvts_hwp.h b/drivers/thermal/mediatek/lvts_hwp.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..724b12f75acb931f57c1bac3153e0d0a7af8f1fb
+--- /dev/null
++++ b/drivers/thermal/mediatek/lvts_hwp.h
+@@ -0,0 +1,169 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * MT6893 LVTS: sample classification and over-temperature decisions.
++ *
++ * No register access, no clock and no allocation here: callers pass in the
++ * register value and the time, so the same code also runs in the offline tests.
++ */
++#ifndef __LVTS_HWP_H
++#define __LVTS_HWP_H
++
++#include <linux/bits.h>
++#include <linux/types.h>
++
++#define LVTS_HWP_SENSORS		4
++#define LVTS_HWP_VALID			BIT(16)
++#define LVTS_HWP_COLDEST		(-40000)
++#define LVTS_HWP_HOT_MARGIN		5000
++#define LVTS_HWP_NEAR_MARGIN		15000
++#define LVTS_HWP_NEED			3	/* samples needed for either verdict */
++#define LVTS_HWP_WINDOW			20	/* sweeps per window, 5 ms apart */
++#define LVTS_HWP_VOTE_MS		5000	/* a hot sample older than this no longer counts */
++#define LVTS_HWP_POLL_GAP_MS		10	/* closer reads may be one measurement */
++#define LVTS_HWP_BLIND_TEMP		95000
++#define LVTS_HWP_FALSE_MAX		10
++#define LVTS_HWP_FALSE_SPAN_MS		600000
++
++enum lvts_hwp_class {
++	LVTS_HWP_NOT_VALID,	/* valid bit clear */
++	LVTS_HWP_ZERO,		/* would decode to 280 C */
++	LVTS_HWP_ECHO,		/* EDATA calibration word instead of a measurement */
++	LVTS_HWP_COLD,		/* below -40 C */
++	LVTS_HWP_COOL,		/* usable from here on */
++	LVTS_HWP_NEAR,
++	LVTS_HWP_HOT,
++	LVTS_HWP_CLASSES
++};
++
++enum lvts_hwp_verdict {
++	LVTS_HWP_UNKNOWN,
++	LVTS_HWP_IS_COOL,	/* every sensor measured, none hot */
++	LVTS_HWP_IS_HOT,
++};
++
++/* evidence of one controller, kept until a verdict */
++struct lvts_hwp_track {
++	u8 hot[LVTS_HWP_SENSORS];	/* hot samples since the last cool one */
++	u64 hot_ms[LVTS_HWP_SENSORS];	/* time of the last hot one */
++	u8 calm[LVTS_HWP_SENSORS];	/* cool or near samples in this window */
++	bool window_hot;
++	u8 sweeps;
++};
++
++struct lvts_hwp_poll {
++	u8 hot;
++	u64 last_ms;
++};
++
++struct lvts_hwp_false_log {
++	u64 ms[LVTS_HWP_FALSE_MAX];
++	u8 next;
++	u8 count;
++};
++
++static inline bool lvts_hwp_usable(enum lvts_hwp_class class)
++{
++	return class >= LVTS_HWP_COOL;
++}
++
++/* @temp: @reg converted to mC, @threshold: reset threshold in mC, 0 if there is none */
++static inline enum lvts_hwp_class lvts_hwp_classify(u32 reg, u32 calibration,
++						    int temp, int threshold)
++{
++	u32 raw = reg & 0xffff;
++
++	if (!(reg & LVTS_HWP_VALID))
++		return LVTS_HWP_NOT_VALID;
++	if (!raw)
++		return LVTS_HWP_ZERO;
++	if (raw == (calibration & 0xffff))
++		return LVTS_HWP_ECHO;
++	if (temp < LVTS_HWP_COLDEST)
++		return LVTS_HWP_COLD;
++	if (!threshold || temp < threshold - LVTS_HWP_NEAR_MARGIN)
++		return LVTS_HWP_COOL;
++	if (temp < threshold - LVTS_HWP_HOT_MARGIN)
++		return LVTS_HWP_NEAR;
++	return LVTS_HWP_HOT;
++}
++
++/*
++ * Add one sample of every sensor in @mask. Hot: one sensor gave LVTS_HWP_NEED hot
++ * samples without a cool one, or a gap of more than LVTS_HWP_VOTE_MS, in between
++ * (also across windows). Cool: within one window every sensor gave LVTS_HWP_NEED
++ * usable samples and none was hot. An unusable sample counts for neither.
++ */
++static inline enum lvts_hwp_verdict lvts_hwp_sweep(struct lvts_hwp_track *t,
++						   const enum lvts_hwp_class *class,
++						   u8 mask, u64 now)
++{
++	bool hot = false, calm = mask != 0;
++	int i;
++
++	for (i = 0; i < LVTS_HWP_SENSORS; i++) {
++		if (!(mask & BIT(i)))
++			continue;
++		if (class[i] == LVTS_HWP_HOT) {
++			t->window_hot = true;
++			if (now - t->hot_ms[i] > LVTS_HWP_VOTE_MS)
++				t->hot[i] = 0;
++			t->hot_ms[i] = now;
++			if (++t->hot[i] >= LVTS_HWP_NEED)
++				hot = true;
++		} else if (lvts_hwp_usable(class[i])) {
++			t->calm[i]++;
++			if (class[i] == LVTS_HWP_COOL)
++				t->hot[i] = 0;
++		}
++		if (t->calm[i] < LVTS_HWP_NEED)
++			calm = false;
++	}
++	if (hot)
++		return LVTS_HWP_IS_HOT;
++	if (calm && !t->window_hot)
++		return LVTS_HWP_IS_COOL;
++
++	if (++t->sweeps >= LVTS_HWP_WINDOW) {
++		t->sweeps = 0;
++		t->window_hot = false;
++		for (i = 0; i < LVTS_HWP_SENSORS; i++)
++			t->calm[i] = 0;
++	}
++	return LVTS_HWP_UNKNOWN;
++}
++
++/*
++ * Thermal zone reads: true once LVTS_HWP_NEED separate reads were hot, with no cool one and
++ * no gap of more than LVTS_HWP_VOTE_MS in between
++ */
++static inline bool lvts_hwp_poll_hot(struct lvts_hwp_poll *p, enum lvts_hwp_class class, u64 now)
++{
++	if (class == LVTS_HWP_COOL || now - p->last_ms > LVTS_HWP_VOTE_MS)
++		p->hot = 0;
++	if (class != LVTS_HWP_HOT || (p->hot && now - p->last_ms < LVTS_HWP_POLL_GAP_MS))
++		return false;
++	p->last_ms = now;
++	return ++p->hot >= LVTS_HWP_NEED;
++}
++
++/* Is this reading reason enough to restart when a controller cannot be measured? */
++static inline bool lvts_hwp_blind_hot(int temp, int threshold)
++{
++	int limit = threshold - LVTS_HWP_HOT_MARGIN;
++
++	return temp >= (limit < LVTS_HWP_BLIND_TEMP ? limit : LVTS_HWP_BLIND_TEMP);
++}
++
++/* Log a false alarm; true if the last LVTS_HWP_FALSE_MAX came within LVTS_HWP_FALSE_SPAN_MS */
++static inline bool lvts_hwp_false_alarm(struct lvts_hwp_false_log *log, u64 now)
++{
++	log->ms[log->next] = now;
++	log->next = (log->next + 1) % LVTS_HWP_FALSE_MAX;
++	if (log->count < LVTS_HWP_FALSE_MAX)
++		log->count++;
++	/* ->next is the oldest entry once the log is full */
++	return log->count == LVTS_HWP_FALSE_MAX &&
++	       now - log->ms[log->next] <= LVTS_HWP_FALSE_SPAN_MS;
++}
++
++#endif
+diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c34b536f07 100644
+--- a/drivers/thermal/mediatek/lvts_thermal.c
++++ b/drivers/thermal/mediatek/lvts_thermal.c
+@@ -13,16 +13,19 @@
+ #include <linux/interrupt.h>
+ #include <linux/iopoll.h>
+ #include <linux/kernel.h>
++#include <linux/ktime.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/of.h>
+ #include <linux/of_address.h>
+ #include <linux/platform_device.h>
+ #include <linux/reset.h>
++#include <linux/sysfs.h>
+ #include <linux/thermal.h>
+ #include <linux/workqueue.h>
+ #include <dt-bindings/thermal/mediatek,lvts-thermal.h>
+ 
+ #include "../thermal_hwmon.h"
++#include "lvts_hwp.h"
+ 
+ #define LVTS_MONCTL0(__base)	(__base + 0x0000)
+ #define LVTS_MONCTL1(__base)	(__base + 0x0004)
+@@ -66,11 +69,6 @@
+ #define LVTS_PROTTC(__base)		(__base + 0x00CC)
+ #define LVTS_CLKEN(__base)		(__base + 0x00E4)
+ 
+-#define LVTS_PERIOD_UNIT			0
+-#define LVTS_GROUP_INTERVAL			0
+-#define LVTS_FILTER_INTERVAL		0
+-#define LVTS_SENSOR_INTERVAL		0
+-#define LVTS_HW_FILTER				0x0
+ #define LVTS_TSSEL_CONF				0x13121110
+ #define LVTS_CALSCALE_CONF			0x300
+ 
+@@ -110,12 +108,13 @@
+ /*
+  * MT6893: a measurement register sometimes holds the sensor's EDATA calibration
+  * word instead of a measurement (seen on every controller, up to ~50 % of the
+- * reads on the 4-sensor MCU one; it decodes to about -260 C). Such reads are
+- * dropped and retried, then the last good value (if recent) is reported.
++ * reads on the 4-sensor MCU one; it decodes to about -260 C), or zero (280 C).
++ * Such reads are dropped and retried, then the last good value (if recent) is
++ * reported.
+  */
+-#define LVTS_ECHO_RETRIES		8
+-#define LVTS_ECHO_RETRY_US		500
+-#define LVTS_LAST_GOOD_MAX_AGE_MS	5000
++#define LVTS_READ_RETRIES		8
++#define LVTS_READ_RETRY_US		500
++#define LVTS_LAST_GOOD_MAX_AGE_MS	1000
+ 
+ /*
+  * Hardware thermal reset (vendor lvts_set_tc_trigger_hw_protect()): stage 3
+@@ -136,25 +135,37 @@
+ #define LVTS_HWP_MAX_TEMP		125000
+ /*
+  * hw_reset_mode 3: the stage 3 comparator sometimes trips on one bogus sample
+- * (selected sensor reading ~36 C against a 117 C threshold). The TOPRGU stays
+- * in interrupt mode and the driver resets only when the sensors confirm it:
+- * at least LVTS_HWP_CONFIRM_NEED of LVTS_HWP_CONFIRM_ROUNDS reads (2 ms apart,
+- * calibration echoes and invalid samples skipped) within LVTS_HWP_CONFIRM_MARGIN
+- * of the threshold. Otherwise the event is logged and stage 3 is re-armed.
++ * (selected sensor reading ~36 C against a 117 C threshold). The TOPRGU request
++ * stays off and the driver resets only when the sensors confirm it, see
++ * lvts_hwp.h for the rules. Without a verdict (too few usable samples) the
++ * controller is checked again and again; it is never taken for a false alarm.
++ * After LVTS_HWP_UNKNOWN_MS of that, a hot reading elsewhere on the SoC, or the
++ * controller's own last good one, is enough to reset. Independently, thermal
++ * zone reads reset after three hot ones, and start a check when they keep
++ * failing: the comparator does not see heat on a sensor that cannot be read.
+  */
+-#define LVTS_HWP_CONFIRM_ROUNDS		5
+-#define LVTS_HWP_CONFIRM_NEED		3
+-#define LVTS_HWP_CONFIRM_MARGIN		5000
+-#define LVTS_HWP_REARM_MS		5000
++#define LVTS_HWP_SWEEP_US		5000
++#define LVTS_HWP_RECHECK_MS		100
++#define LVTS_HWP_UNKNOWN_MS		5000
++#define LVTS_HWP_FRESH_MS		2000	/* above the 1 s zone polling interval */
++#define LVTS_HWP_RESUME_MS		1000
+ 
+ static int hw_reset_temp = -1;
+ module_param(hw_reset_temp, int, 0444);
+ MODULE_PARM_DESC(hw_reset_temp, "Hardware thermal reset threshold in mC (-1: from DT, 0: off)");
+-static int hw_reset_mode = 2;
++static int hw_reset_mode = 3;
+ module_param(hw_reset_mode, int, 0444);
+ MODULE_PARM_DESC(hw_reset_mode, "0: off, 1: arm the stage 3 interrupt only (log, no reset), 2: hardware reset, 3: reset only if the sensors confirm the temperature");
+ static DEFINE_MUTEX(lvts_rgu_lock);
+ static int lvts_rgu_users;
++/*
++ * MONINT is modified by thermal zone updates, the interrupt thread and the hwp works.
++ * Also protects lvts_ctrl::hwp_armed, ::hwp_checking, ::hwp_sts and lvts_domain::hwp_stopped.
++ */
++static DEFINE_SPINLOCK(lvts_monint_lock);
++/* sample statistics, last good readings and the list of domains with a reset threshold */
++static DEFINE_SPINLOCK(lvts_hwp_lock);
++static LIST_HEAD(lvts_hwp_domains);
+ 
+ #define LVTS_MAX_CAL_OFFSETS		3
+ #define LVTS_NUM_CAL_OFFSETS_MT7988	3
+@@ -213,7 +224,13 @@ struct lvts_data {
+ 	int gt_calib_bit_offset;
+ 	unsigned int def_calibration;
+ 	u16 msr_offset;
+-	bool drop_echo;		/* drop reads that echo the EDATA calibration word */
++	bool check_samples;	/* drop unusable reads, see lvts_hwp_classify() */
++	/* sampling, see lvts_ctrl_configure(); all zero: one sample, no delays */
++	u8 hw_filter;
++	u16 period_unit;
++	u16 group_interval;
++	u16 filter_interval;
++	u16 sensor_interval;
+ };
+ 
+ struct lvts_sensor {
+@@ -224,9 +241,11 @@ struct lvts_sensor {
+ 	int dt_id;
+ 	int low_thresh;
+ 	int high_thresh;
++	/* last good reading, only with lvts_data::check_samples */
++	bool last_valid;
+ 	int last_temp;
+-	unsigned long last_jiffies;
+-	unsigned int echo_drops;
++	u64 last_ms;
++	struct lvts_hwp_poll poll;
+ };
+ 
+ struct lvts_ctrl {
+@@ -239,9 +258,23 @@ struct lvts_ctrl {
+ 	int low_thresh;
+ 	int high_thresh;
+ 	int hwp_sensor;
+-	int hwp_temp;
+-	unsigned int hwp_spurious;
+-	struct delayed_work hwp_rearm;
++	int hwp_temp;		/* 0: no hardware reset or sensor-confirmed reset */
++	/* sensor-confirmed reset (hw_reset_mode 3) */
++	struct lvts_domain *domain;
++	struct delayed_work hwp_check;
++	struct lvts_hwp_track hwp_track;
++	struct lvts_hwp_false_log hwp_false_log;
++	u64 hwp_unknown_since;
++	u32 hwp_sts;		/* stage 3 event the check has not seen yet, 0: none */
++	bool hwp_event;		/* the check is about a stage 3 event */
++	bool hwp_armed;		/* stage 3 interrupt enabled */
++	bool hwp_checking;
++	bool hwp_degraded;	/* no verdict for LVTS_HWP_UNKNOWN_MS */
++	bool hwp_polled;	/* comparator given up after too many false alarms */
++	unsigned int hwp_false;
++	unsigned int hwp_unknown;
++	unsigned int hwp_degradations;
++	unsigned int samples[LVTS_HWP_CLASSES];
+ };
+ 
+ struct lvts_domain {
+@@ -253,10 +286,14 @@ struct lvts_domain {
+ 	size_t calib_len;
+ 	u8 *calib;
+ 	struct device *dev;
++	int irq;
++	struct list_head hwp_node;
+ 	void __iomem *rgu;
+ 	int hwp_temp;
+ 	int hwp_tries;
+ 	bool hwp_armed;
++	bool hwp_stopped;	/* suspended or removed: start no more checks */
++	u64 hwp_stopped_ms;	/* time from which no check was running any more */
+ 	struct delayed_work hwp_work;
+ #ifdef CONFIG_DEBUG_FS
+ 	struct dentry *dom_dentry;
+@@ -405,6 +442,80 @@ static u32 lvts_temp_to_raw_mt8196(int temperature, int temp_factor)
+ 	return div_s64((s64)temp_factor << 14, raw_temp);
+ }
+ 
++static u64 lvts_now_ms(void)
++{
++	return ktime_to_ms(ktime_get_boottime());
++}
++
++/* Does not return on arm64; if it ever does, callers carry on checking and try again */
++static void lvts_hwp_restart(struct lvts_ctrl *lvts_ctrl, const char *source, int temp)
++{
++	pr_emerg("lvts: %s ctrl %d over temperature, seen by %s (%d mC, threshold %d mC): emergency restart\n",
++		 dev_name(lvts_ctrl->domain->dev), (int)(lvts_ctrl - lvts_ctrl->domain->lvts_ctrl),
++		 source, temp, lvts_ctrl->hwp_temp);
++	emergency_restart();
++}
++
++/* Classify a measurement register value, count it and remember it if usable */
++static enum lvts_hwp_class lvts_take_sample(struct lvts_ctrl *lvts_ctrl, int id, u32 value, int *temp)
++{
++	struct lvts_sensor *lvts_sensor = &lvts_ctrl->sensors[id];
++	enum lvts_hwp_class class;
++
++	*temp = lvts_raw_to_temp(value, lvts_ctrl->lvts_data);
++	class = lvts_hwp_classify(value, lvts_ctrl->calibration[id], *temp, lvts_ctrl->hwp_temp);
++
++	spin_lock(&lvts_hwp_lock);
++	lvts_ctrl->samples[class]++;
++	if (lvts_hwp_usable(class)) {
++		lvts_sensor->last_valid = true;
++		lvts_sensor->last_temp = *temp;
++		lvts_sensor->last_ms = lvts_now_ms();
++	}
++	spin_unlock(&lvts_hwp_lock);
++
++	return class;
++}
++
++static void lvts_hwp_start_check(struct lvts_ctrl *lvts_ctrl, u32 event);
++
++static int lvts_get_checked_temp(struct lvts_ctrl *lvts_ctrl, struct lvts_sensor *lvts_sensor, int *temp)
++{
++	enum lvts_hwp_class class;
++	int i, ret = -EAGAIN;
++	u32 value;
++
++	for (i = 0; i <= LVTS_READ_RETRIES; i++) {
++		if (i)
++			usleep_range(LVTS_READ_RETRY_US, 2 * LVTS_READ_RETRY_US);
++		/* a timeout leaves the valid bit clear in value */
++		readl_poll_timeout(lvts_sensor->msr, value, value & BIT(16),
++				   LVTS_MSR_READ_WAIT_US, LVTS_MSR_READ_TIMEOUT_US);
++		class = lvts_take_sample(lvts_ctrl, lvts_sensor->id, value, temp);
++		if (!lvts_hwp_usable(class))
++			continue;
++		/* works before stage 3 is armed, and if the comparator never fires */
++		if (lvts_ctrl->hwp_temp && hw_reset_mode == 3 &&
++		    lvts_hwp_poll_hot(&lvts_sensor->poll, class, lvts_now_ms()))
++			lvts_hwp_restart(lvts_ctrl, "zone polling", *temp);
++		return 0;
++	}
++
++	spin_lock(&lvts_hwp_lock);
++	if (lvts_sensor->last_valid &&
++	    lvts_now_ms() - lvts_sensor->last_ms <= LVTS_LAST_GOOD_MAX_AGE_MS) {
++		*temp = lvts_sensor->last_temp;
++		ret = 0;
++	}
++	spin_unlock(&lvts_hwp_lock);
++
++	/* unreadable: the comparator cannot be trusted with this sensor either */
++	if (ret && smp_load_acquire(&lvts_ctrl->hwp_temp) && hw_reset_mode == 3)
++		lvts_hwp_start_check(lvts_ctrl, 0);
++
++	return ret;
++}
++
+ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+ {
+ 	struct lvts_sensor *lvts_sensor = thermal_zone_device_priv(tz);
+@@ -413,7 +524,10 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+ 	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
+ 	void __iomem *msr = lvts_sensor->msr;
+ 	u32 value;
+-	int rc, i;
++	int rc;
++
++	if (lvts_data->check_samples)
++		return lvts_get_checked_temp(lvts_ctrl, lvts_sensor, temp);
+ 
+ 	/*
+ 	 * Measurement registers:
+@@ -426,24 +540,8 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+ 	 * 16	: Valid temperature
+ 	 * 15-0	: Raw temperature
+ 	 */
+-	for (i = 0; ; i++) {
+-		rc = readl_poll_timeout(msr, value, value & BIT(16),
+-					LVTS_MSR_READ_WAIT_US, LVTS_MSR_READ_TIMEOUT_US);
+-		if (rc || !lvts_data->drop_echo ||
+-		    (value & 0xffff) != (lvts_ctrl->calibration[lvts_sensor->id] & 0xffff))
+-			break;
+-		lvts_sensor->echo_drops++;
+-		if (i == LVTS_ECHO_RETRIES) {
+-			if (lvts_sensor->last_jiffies &&
+-			    time_before(jiffies, lvts_sensor->last_jiffies +
+-					msecs_to_jiffies(LVTS_LAST_GOOD_MAX_AGE_MS))) {
+-				*temp = lvts_sensor->last_temp;
+-				return 0;
+-			}
+-			return -EAGAIN;
+-		}
+-		usleep_range(LVTS_ECHO_RETRY_US, 2 * LVTS_ECHO_RETRY_US);
+-	}
++	rc = readl_poll_timeout(msr, value, value & BIT(16),
++				LVTS_MSR_READ_WAIT_US, LVTS_MSR_READ_TIMEOUT_US);
+ 
+ 	/*
+ 	 * As the thermal zone temperature will read before the
+@@ -460,8 +558,6 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+ 		return -EAGAIN;
+ 
+ 	*temp = lvts_raw_to_temp(value, lvts_data);
+-	lvts_sensor->last_temp = *temp;
+-	lvts_sensor->last_jiffies = jiffies;
+ 
+ 	return 0;
+ }
+@@ -483,6 +579,7 @@ static void lvts_update_irq_mask(struct lvts_ctrl *lvts_ctrl)
+ 	u32 value = 0;
+ 	int i;
+ 
++	spin_lock(&lvts_monint_lock);
+ 	value = readl(LVTS_MONINT(lvts_ctrl->base));
+ 
+ 	lvts_for_each_valid_sensor(i, lvts_ctrl) {
+@@ -506,6 +603,7 @@ static void lvts_update_irq_mask(struct lvts_ctrl *lvts_ctrl)
+ 	}
+ 
+ 	writel(value, LVTS_MONINT(lvts_ctrl->base));
++	spin_unlock(&lvts_monint_lock);
+ }
+ 
+ static bool lvts_should_update_thresh(struct lvts_ctrl *lvts_ctrl, int high)
+@@ -610,42 +708,196 @@ static void lvts_hwp_dump(struct lvts_ctrl *lvts_ctrl, u32 sts)
+ 	}
+ }
+ 
+-/* hottest valid reading of the controller in each round; true if enough rounds are near the threshold */
+-static bool lvts_hwp_confirm(struct lvts_ctrl *lvts_ctrl, int *hottest)
++static void __lvts_hwp_stage3_enable(struct lvts_ctrl *lvts_ctrl, bool enable)
+ {
+-	int k, j, hot = 0;
++	void __iomem *monint = LVTS_MONINT(lvts_ctrl->base);
++	u32 value = readl(monint) & ~LVTS_MONINT_STAGE3;
+ 
+-	*hottest = INT_MIN;
+-	for (k = 0; k < LVTS_HWP_CONFIRM_ROUNDS; k++) {
+-		int max = INT_MIN;
++	lockdep_assert_held(&lvts_monint_lock);
++	lvts_ctrl->hwp_armed = enable;
++	writel(enable ? value | LVTS_MONINT_STAGE3 : value, monint);
++}
+ 
+-		lvts_for_each_valid_sensor(j, lvts_ctrl) {
+-			u32 v = readl(lvts_ctrl->sensors[j].msr);
+-			u32 raw = v & 0xffff;
+-			int t;
++static void lvts_hwp_stage3_enable(struct lvts_ctrl *lvts_ctrl, bool enable)
++{
++	spin_lock(&lvts_monint_lock);
++	__lvts_hwp_stage3_enable(lvts_ctrl, enable);
++	spin_unlock(&lvts_monint_lock);
++}
+ 
+-			if (!(v & BIT(16)) || !raw || raw == (lvts_ctrl->calibration[j] & 0xffff))
+-				continue;
+-			t = lvts_raw_to_temp(raw, lvts_ctrl->lvts_data);
+-			if (t > max)
+-				max = t;
++/*
++ * Mode 3: enable the interrupt, unless the domain is not set up yet or a check is running.
++ * Whichever of lvts_hwp_work() and the end of the check comes last then does it.
++ */
++static void lvts_hwp_arm(struct lvts_ctrl *lvts_ctrl)
++{
++	spin_lock(&lvts_monint_lock);
++	if (lvts_ctrl->domain->hwp_armed && !lvts_ctrl->hwp_checking)
++		__lvts_hwp_stage3_enable(lvts_ctrl, true);
++	spin_unlock(&lvts_monint_lock);
++}
++
++/*
++ * Start a check unless one is running. @event: status of a stage 3 interrupt, which is switched
++ * off until the check is over, or 0.
++ */
++static void lvts_hwp_start_check(struct lvts_ctrl *lvts_ctrl, u32 event)
++{
++	bool start;
++
++	spin_lock(&lvts_monint_lock);
++	if (event) {
++		__lvts_hwp_stage3_enable(lvts_ctrl, false);
++		/*
++		 * Clear the status before the check, not after it, so that a
++		 * new event is not lost.
++		 */
++		writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(lvts_ctrl->base));
++		lvts_ctrl->hwp_sts = event;
++	}
++	start = !lvts_ctrl->hwp_checking && !lvts_ctrl->domain->hwp_stopped;
++	if (start) {
++		memset(&lvts_ctrl->hwp_track, 0, sizeof(lvts_ctrl->hwp_track));
++		lvts_ctrl->hwp_unknown_since = lvts_now_ms();
++		lvts_ctrl->hwp_checking = true;
++		/* under the lock: lvts_hwp_stop() cancels whatever was queued before it */
++		queue_delayed_work(system_highpri_wq, &lvts_ctrl->hwp_check, 0);
++	}
++	spin_unlock(&lvts_monint_lock);
++}
++
++/* Sample every measured sensor once; *hottest: hottest usable reading, if there is one */
++static enum lvts_hwp_verdict lvts_hwp_sample(struct lvts_ctrl *lvts_ctrl, int *hottest)
++{
++	enum lvts_hwp_class class[LVTS_SENSOR_MAX] = { };
++	u8 mask = 0;
++	int i, t;
++
++	lvts_for_each_valid_sensor(i, lvts_ctrl) {
++		/* not described in the device tree: not measured */
++		if (!lvts_ctrl->sensors[i].tz)
++			continue;
++		mask |= BIT(i);
++		class[i] = lvts_take_sample(lvts_ctrl, i, readl(lvts_ctrl->sensors[i].msr), &t);
++		if (lvts_hwp_usable(class[i]) && t > *hottest)
++			*hottest = t;
++	}
++	return lvts_hwp_sweep(&lvts_ctrl->hwp_track, class, mask, lvts_now_ms());
++}
++
++/*
++ * No verdict on this controller for a while: is there any other sign of heat? Either a fresh
++ * reading anywhere on the SoC, or the last good one of this controller, however old.
++ */
++static bool lvts_hwp_blind_heat(struct lvts_ctrl *lvts_ctrl, int *temp)
++{
++	struct lvts_domain *lvts_td;
++	u64 now = lvts_now_ms();
++	bool heat = false;
++	int i, j;
++
++	spin_lock(&lvts_hwp_lock);
++	list_for_each_entry(lvts_td, &lvts_hwp_domains, hwp_node) {
++		for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++			struct lvts_ctrl *c = &lvts_td->lvts_ctrl[i];
++
++			lvts_for_each_valid_sensor(j, c) {
++				struct lvts_sensor *sn = &c->sensors[j];
++
++				if (!sn->last_valid ||
++				    (c != lvts_ctrl && now - sn->last_ms > LVTS_HWP_FRESH_MS) ||
++				    !lvts_hwp_blind_hot(sn->last_temp, lvts_ctrl->hwp_temp))
++					continue;
++				*temp = sn->last_temp;
++				heat = true;
++			}
+ 		}
+-		if (max > *hottest)
+-			*hottest = max;
+-		if (max >= lvts_ctrl->hwp_temp - LVTS_HWP_CONFIRM_MARGIN)
+-			hot++;
+-		usleep_range(2000, 2500);
+ 	}
+-	return hot >= LVTS_HWP_CONFIRM_NEED;
++	spin_unlock(&lvts_hwp_lock);
++
++	return heat;
+ }
+ 
+-static void lvts_hwp_rearm_work(struct work_struct *work)
++/*
++ * Check a controller until there is a verdict. Each run is bounded: one window of sweeps, or
++ * a single sweep if the controller is degraded or polled, then again after LVTS_HWP_RECHECK_MS.
++ */
++static void lvts_hwp_check_work(struct work_struct *work)
+ {
+-	struct lvts_ctrl *lvts_ctrl = container_of(to_delayed_work(work), struct lvts_ctrl, hwp_rearm);
+-	void __iomem *base = lvts_ctrl->base;
++	struct lvts_ctrl *lvts_ctrl = container_of(to_delayed_work(work), struct lvts_ctrl, hwp_check);
++	struct lvts_domain *lvts_td = lvts_ctrl->domain;
++	int id = lvts_ctrl - lvts_td->lvts_ctrl;
++	int sweeps = lvts_ctrl->hwp_degraded || lvts_ctrl->hwp_polled ? 1 : LVTS_HWP_WINDOW;
++	enum lvts_hwp_verdict verdict = LVTS_HWP_UNKNOWN;
++	unsigned int delay_ms = LVTS_HWP_RECHECK_MS;
++	int i, t = INT_MIN;
++	u32 sts;
++
++	spin_lock(&lvts_monint_lock);
++	sts = lvts_ctrl->hwp_sts;
++	lvts_ctrl->hwp_sts = 0;
++	spin_unlock(&lvts_monint_lock);
++	if (sts) {
++		lvts_ctrl->hwp_event = true;
++		lvts_hwp_dump(lvts_ctrl, sts);
++	}
+ 
+-	writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(base));
+-	writel(readl(LVTS_MONINT(base)) | LVTS_MONINT_STAGE3, LVTS_MONINT(base));
++	for (i = 0; i < sweeps && verdict == LVTS_HWP_UNKNOWN; i++) {
++		if (i)
++			usleep_range(LVTS_HWP_SWEEP_US, LVTS_HWP_SWEEP_US + 500);
++		verdict = lvts_hwp_sample(lvts_ctrl, &t);
++	}
++
++	if (verdict == LVTS_HWP_IS_HOT)
++		lvts_hwp_restart(lvts_ctrl, lvts_ctrl->hwp_event ? "stage 3 and sensors" : "sensor check", t);
++
++	if (verdict != LVTS_HWP_IS_COOL) {
++		lvts_ctrl->hwp_unknown++;
++		if (lvts_now_ms() - lvts_ctrl->hwp_unknown_since >= LVTS_HWP_UNKNOWN_MS) {
++			if (lvts_hwp_blind_heat(lvts_ctrl, &t))
++				lvts_hwp_restart(lvts_ctrl, "last good readings, controller unreadable", t);
++			if (!lvts_ctrl->hwp_degraded) {
++				lvts_ctrl->hwp_degraded = true;
++				if (!lvts_ctrl->hwp_degradations++)
++					dev_crit(lvts_td->dev, "ctrl %d: too few usable samples to tell its temperature, degraded, still checking\n",
++						 id);
++			}
++		}
++		goto again;
++	}
++
++	/* measured and not hot */
++	memset(&lvts_ctrl->hwp_track, 0, sizeof(lvts_ctrl->hwp_track));
++	lvts_ctrl->hwp_unknown_since = lvts_now_ms();
++	lvts_ctrl->hwp_degraded = false;
++	if (lvts_ctrl->hwp_event) {
++		lvts_ctrl->hwp_event = false;
++		lvts_ctrl->hwp_false++;
++		dev_warn(lvts_td->dev, "ctrl %d: stage 3 not confirmed (hottest %d mC, threshold %d mC), %u so far\n",
++			 id, t, lvts_ctrl->hwp_temp, lvts_ctrl->hwp_false);
++		if (lvts_hwp_false_alarm(&lvts_ctrl->hwp_false_log, lvts_now_ms())) {
++			lvts_ctrl->hwp_polled = true;
++			dev_crit(lvts_td->dev, "ctrl %d: too many false stage 3 events, comparator off until reboot, checking every %d ms\n",
++				 id, LVTS_HWP_RECHECK_MS);
++		}
++	}
++	spin_lock(&lvts_monint_lock);
++	if (lvts_ctrl->hwp_sts)
++		/* an event during this run: the samples may be older, so sample again */
++		delay_ms = 0;
++	else if (!lvts_ctrl->hwp_polled)
++		lvts_ctrl->hwp_checking = false;
++	spin_unlock(&lvts_monint_lock);
++	if (!READ_ONCE(lvts_ctrl->hwp_checking)) {
++		/*
++		 * The stage 3 status is not cleared here: an event since the check
++		 * began then raises the interrupt right away.
++		 */
++		lvts_hwp_arm(lvts_ctrl);
++		return;
++	}
++again:
++	queue_delayed_work(system_highpri_wq, &lvts_ctrl->hwp_check, msecs_to_jiffies(delay_ms));
+ }
+ 
+ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+@@ -724,27 +976,23 @@ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+ 	 */
+ 	value = readl(LVTS_MONINTSTS(lvts_ctrl->base));
+ 
+-	if (value & LVTS_MONINTSTS_STAGE3) {
++	if ((value & LVTS_MONINTSTS_STAGE3) && lvts_ctrl->hwp_temp && hw_reset_mode == 3) {
++		/*
++		 * If the interrupt is off (check running, or not armed yet) leave
++		 * the status alone: it raises the interrupt once that is enabled.
++		 */
++		if (READ_ONCE(lvts_ctrl->hwp_armed)) {
++			lvts_hwp_start_check(lvts_ctrl, value);
++			iret = IRQ_HANDLED;
++		}
++		value &= ~LVTS_MONINTSTS_STAGE3;
++	} else if (value & LVTS_MONINTSTS_STAGE3) {
+ 		pr_crit("lvts: stage 3 (hardware reset) temperature reached on controller @%p\n",
+ 			lvts_ctrl->base);
+ 		lvts_hwp_dump(lvts_ctrl, value);
+-		if (hw_reset_mode == 3) {
+-			int t;
+-
+-			if (lvts_hwp_confirm(lvts_ctrl, &t)) {
+-				pr_emerg("lvts: stage 3 confirmed by the sensors (%d mC): emergency restart\n", t);
+-				emergency_restart();
+-			}
+-			lvts_ctrl->hwp_spurious++;
+-			pr_warn("lvts: stage 3 not confirmed (hottest %d mC, threshold %d mC): ignored, %u so far, re-armed in %d ms\n",
+-				t, lvts_ctrl->hwp_temp, lvts_ctrl->hwp_spurious, LVTS_HWP_REARM_MS);
+-		}
+-		/* no hardware reset behind it (modes 1 and 3): do not storm */
+-		if (hw_reset_mode != 2)
+-			writel(readl(LVTS_MONINT(lvts_ctrl->base)) & ~LVTS_MONINT_STAGE3,
+-			       LVTS_MONINT(lvts_ctrl->base));
+-		if (hw_reset_mode == 3)
+-			schedule_delayed_work(&lvts_ctrl->hwp_rearm, msecs_to_jiffies(LVTS_HWP_REARM_MS));
++		/* no hardware reset behind it (mode 1): do not storm */
++		if (lvts_ctrl->hwp_temp && hw_reset_mode != 2)
++			lvts_hwp_stage3_enable(lvts_ctrl, false);
+ 		iret = IRQ_HANDLED;
+ 	}
+ 
+@@ -1360,6 +1608,7 @@ static int lvts_ctrl_calibrate(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+ 
+ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+ {
++	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
+ 	u32 value;
+ 
+ 	/*
+@@ -1400,8 +1649,8 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+ 	 * 6-8  : Sensor2 filter
+ 	 * 9-11 : Sensor3 filter
+ 	 */
+-	value = LVTS_HW_FILTER << 9 |  LVTS_HW_FILTER << 6 |
+-			LVTS_HW_FILTER << 3 | LVTS_HW_FILTER;
++	value = lvts_data->hw_filter << 9 | lvts_data->hw_filter << 6 |
++			lvts_data->hw_filter << 3 | lvts_data->hw_filter;
+ 	writel(value, LVTS_MSRCTL0(lvts_ctrl->base));
+ 
+ 	/*
+@@ -1444,7 +1693,7 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+ 	 *       9 - 0  : Period unit
+ 	 *
+ 	 */
+-	value = LVTS_GROUP_INTERVAL << 20 | LVTS_PERIOD_UNIT;
++	value = lvts_data->group_interval << 20 | lvts_data->period_unit;
+ 	writel(value, LVTS_MONCTL1(lvts_ctrl->base));
+ 
+ 	/*
+@@ -1457,9 +1706,15 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+ 	 *       9-0  : Interval unit in PERIOD_UNIT between each sensor
+ 	 *
+ 	 */
+-	value = LVTS_FILTER_INTERVAL << 16 | LVTS_SENSOR_INTERVAL;
++	value = lvts_data->filter_interval << 16 | lvts_data->sensor_interval;
+ 	writel(value, LVTS_MONCTL2(lvts_ctrl->base));
+ 
++	if (lvts_data->hw_filter)
++		dev_info(dev, "sampling: msrctl0 0x%x monctl1 0x%x monctl2 0x%x\n",
++			 readl(LVTS_MSRCTL0(lvts_ctrl->base)),
++			 readl(LVTS_MONCTL1(lvts_ctrl->base)),
++			 readl(LVTS_MONCTL2(lvts_ctrl->base)));
++
+ 	return lvts_irq_init(lvts_ctrl);
+ }
+ 
+@@ -1670,33 +1925,68 @@ static void lvts_hwp_clear(struct lvts_domain *lvts_td)
+ 	int i;
+ 
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+-		void __iomem *base = lvts_td->lvts_ctrl[i].base;
+-
+-		writel(readl(LVTS_MONINT(base)) & ~LVTS_MONINT_STAGE3, LVTS_MONINT(base));
+-		writel(0, LVTS_PROTTC(base));
++		lvts_hwp_stage3_enable(&lvts_td->lvts_ctrl[i], false);
++		writel(0, LVTS_PROTTC(lvts_td->lvts_ctrl[i].base));
+ 	}
+ }
+ 
+-static void lvts_hwp_disarm(struct lvts_domain *lvts_td)
++/*
++ * Stop the works and switch stage 3 off. The LVTS interrupt must be off already,
++ * or it could start another check.
++ */
++static void lvts_hwp_stop(struct lvts_domain *lvts_td)
+ {
+ 	int i;
+ 
++	/* a failing zone read could start one too */
++	spin_lock(&lvts_monint_lock);
++	lvts_td->hwp_stopped = true;
++	spin_unlock(&lvts_monint_lock);
++
++	cancel_delayed_work_sync(&lvts_td->hwp_work);
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
++		cancel_delayed_work_sync(&lvts_td->lvts_ctrl[i].hwp_check);
++	lvts_td->hwp_stopped_ms = lvts_now_ms();
+ 	if (!lvts_td->hwp_armed)
+ 		return;
+ 	if (hw_reset_mode == 2)
+ 		lvts_rgu_thermal_reset(lvts_td->rgu, false);
+ 	lvts_hwp_clear(lvts_td);
+-	if (hw_reset_mode == 3)
+-		for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
+-			cancel_delayed_work_sync(&lvts_td->lvts_ctrl[i].hwp_rearm);
+-	lvts_hwp_clear(lvts_td);
+ 	lvts_td->hwp_armed = false;
+ }
+ 
++/*
++ * After a suspend: arm again, and carry on with checks that were under way. The votes of zone
++ * reads stay: a zone may get a single read per wake-up, so heat could not add up otherwise. A
++ * cool reading clears them, and their age includes the suspend.
++ */
++static void lvts_hwp_resume(struct lvts_domain *lvts_td)
++{
++	u64 asleep = lvts_now_ms() - lvts_td->hwp_stopped_ms;
++	int i;
++
++	spin_lock(&lvts_monint_lock);
++	lvts_td->hwp_stopped = false;
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		struct lvts_ctrl *lvts_ctrl = &lvts_td->lvts_ctrl[i];
++
++		if (!lvts_ctrl->hwp_checking)
++			continue;
++		/* three new samples take 15 ms, so do without the ones from before */
++		memset(&lvts_ctrl->hwp_track, 0, sizeof(lvts_ctrl->hwp_track));
++		/* only time awake counts, but it adds up over short wake-ups */
++		lvts_ctrl->hwp_unknown_since += asleep;
++		queue_delayed_work(system_highpri_wq, &lvts_ctrl->hwp_check,
++				   msecs_to_jiffies(LVTS_HWP_RECHECK_MS));
++	}
++	spin_unlock(&lvts_monint_lock);
++	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_RESUME_MS));
++}
++
+ /* every described sensor must give sane readings before a reset threshold is armed */
+ static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
+ {
+-	int i, j, k, t;
++	int i, j, k, t, ret;
+ 
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+ 		struct lvts_ctrl *lvts_ctrl = &lvts_td->lvts_ctrl[i];
+@@ -1710,10 +2000,12 @@ static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
+ 				continue;
+ 			}
+ 			for (k = 0; k < 3; k++) {
+-				if (thermal_zone_get_temp(sn->tz, &t) || t < -20000 ||
+-				    t > lvts_td->hwp_temp - 15000) {
+-					dev_warn(lvts_td->dev, "%s: %d mC, not arming the thermal reset yet\n",
+-						 thermal_zone_device_type(sn->tz), t);
++				t = 0;
++				ret = thermal_zone_get_temp(sn->tz, &t);
++				if (ret || t < -20000 || t > lvts_td->hwp_temp - 15000) {
++					if (lvts_td->hwp_tries < LVTS_HWP_TRIES)
++						dev_warn(lvts_td->dev, "%s: %d mC (error %d), not arming the thermal reset yet\n",
++							 thermal_zone_device_type(sn->tz), t, ret);
+ 					return false;
+ 				}
+ 				msleep(20);
+@@ -1723,6 +2015,21 @@ static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
+ 	return true;
+ }
+ 
++/* Not armed: never give up, a phone that boots hot must end up protected */
++static void lvts_hwp_retry(struct lvts_domain *lvts_td)
++{
++	int i;
++
++	if (lvts_td->hwp_tries < LVTS_HWP_TRIES && ++lvts_td->hwp_tries == LVTS_HWP_TRIES)
++		dev_err(lvts_td->dev, "hardware thermal reset still NOT armed, trying every %d ms\n",
++			LVTS_HWP_DELAY_MS);
++	/* meanwhile find controllers that cannot be measured; zone polling covers the others */
++	if (hw_reset_mode == 3)
++		for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
++			lvts_hwp_start_check(&lvts_td->lvts_ctrl[i], 0);
++	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
++}
++
+ static void lvts_hwp_work(struct work_struct *work)
+ {
+ 	struct lvts_domain *lvts_td = container_of(to_delayed_work(work),
+@@ -1732,10 +2039,7 @@ static void lvts_hwp_work(struct work_struct *work)
+ 	int i;
+ 
+ 	if (!lvts_hwp_sensors_sane(lvts_td)) {
+-		if (++lvts_td->hwp_tries < LVTS_HWP_TRIES)
+-			schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
+-		else
+-			dev_err(lvts_td->dev, "sensors not sane, hardware thermal reset NOT armed\n");
++		lvts_hwp_retry(lvts_td);
+ 		return;
+ 	}
+ 
+@@ -1745,21 +2049,32 @@ static void lvts_hwp_work(struct work_struct *work)
+ 		void __iomem *base = lvts_td->lvts_ctrl[i].base;
+ 		u32 v = readl(LVTS_PROTCTL(base)) & ~(GENMASK(19, 16) | GENMASK(15, 0));
+ 
+-		lvts_td->lvts_ctrl[i].hwp_temp = lvts_td->hwp_temp;
+-		INIT_DELAYED_WORK(&lvts_td->lvts_ctrl[i].hwp_rearm, lvts_hwp_rearm_work);
+ 		writel(v | LVTS_PROTCTL_SEL_SENSOR(lvts_td->lvts_ctrl[i].hwp_sensor), LVTS_PROTCTL(base));
+ 		writel(raw, LVTS_PROTTC(base));
+ 		writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(base));
+-		writel(readl(LVTS_MONINT(base)) | LVTS_MONINT_STAGE3, LVTS_MONINT(base));
++		if (hw_reset_mode != 3)
++			lvts_hwp_stage3_enable(&lvts_td->lvts_ctrl[i], true);
+ 	}
+ 
+-	/* self-check with the reset still off: stage 3 must not be pending at a sane temperature */
+-	msleep(1000);
+-	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++	if (hw_reset_mode == 3) {
++		/* a check that is running arms its controller itself when it ends */
++		WRITE_ONCE(lvts_td->hwp_armed, true);
++		for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
++			lvts_hwp_arm(&lvts_td->lvts_ctrl[i]);
++	}
++
++	/*
++	 * Self-check with the reset still off: stage 3 must not be pending at a sane temperature.
++	 * In mode 3 every event is checked against the sensors anyway.
++	 */
++	if (hw_reset_mode != 3)
++		msleep(1000);
++	for (i = 0; i < lvts_td->num_lvts_ctrl && hw_reset_mode != 3; i++) {
+ 		if (readl(LVTS_MONINTSTS(lvts_td->lvts_ctrl[i].base)) & LVTS_MONINTSTS_STAGE3) {
+ 			lvts_hwp_clear(lvts_td);
+ 			dev_err(lvts_td->dev, "stage 3 pending right after arming (raw 0x%x): thermal reset NOT armed\n",
+ 				raw);
++			lvts_hwp_retry(lvts_td);
+ 			return;
+ 		}
+ 	}
+@@ -1767,6 +2082,7 @@ static void lvts_hwp_work(struct work_struct *work)
+ 	if (hw_reset_mode == 2)
+ 		lvts_rgu_thermal_reset(lvts_td->rgu, true);
+ 	lvts_td->hwp_armed = true;
++	lvts_td->hwp_tries = 0;
+ 	dev_info(lvts_td->dev, "hardware thermal %s armed at %d mC (raw 0x%x)\n",
+ 		 hw_reset_mode == 2 ? "reset" : hw_reset_mode == 3 ? "stage 3 interrupt (sensor-confirmed reset)" :
+ 		 "stage 3 interrupt (no reset)",
+@@ -1778,7 +2094,7 @@ static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
+ 	struct device_node *np;
+ 	struct resource res;
+ 	u32 t = 0;
+-	int ret;
++	int i, ret;
+ 
+ 	if (!hw_reset_mode || !hw_reset_temp)
+ 		return;
+@@ -1809,9 +2125,61 @@ static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
+ 	lvts_td->dev = dev;
+ 	lvts_td->hwp_temp = t;
+ 	INIT_DELAYED_WORK(&lvts_td->hwp_work, lvts_hwp_work);
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		lvts_td->lvts_ctrl[i].domain = lvts_td;
++		INIT_DELAYED_WORK(&lvts_td->lvts_ctrl[i].hwp_check, lvts_hwp_check_work);
++		/* from here on zone reads act on heat, before stage 3 is armed */
++		smp_store_release(&lvts_td->lvts_ctrl[i].hwp_temp, (int)t);
++	}
++	spin_lock(&lvts_hwp_lock);
++	list_add(&lvts_td->hwp_node, &lvts_hwp_domains);
++	spin_unlock(&lvts_hwp_lock);
+ 	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
+ }
+ 
++/* One line per controller: state, false alarms, runs without a verdict, reads by kind */
++static ssize_t hwp_status_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct lvts_domain *lvts_td = dev_get_drvdata(dev);
++	int i, len = 0;
++
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		struct lvts_ctrl *c = &lvts_td->lvts_ctrl[i];
++		unsigned int n[LVTS_HWP_CLASSES];
++
++		spin_lock(&lvts_hwp_lock);
++		memcpy(n, c->samples, sizeof(n));
++		spin_unlock(&lvts_hwp_lock);
++		len += sysfs_emit_at(buf, len,
++				     "ctrl%d armed=%d checking=%d degraded=%d polled=%d false_alarms=%u unknown=%u degradations=%u not_valid=%u zero=%u echo=%u cold=%u cool=%u near=%u hot=%u\n",
++				     i, c->hwp_armed, c->hwp_checking, c->hwp_degraded, c->hwp_polled,
++				     c->hwp_false, c->hwp_unknown, c->hwp_degradations,
++				     n[LVTS_HWP_NOT_VALID], n[LVTS_HWP_ZERO], n[LVTS_HWP_ECHO],
++				     n[LVTS_HWP_COLD], n[LVTS_HWP_COOL], n[LVTS_HWP_NEAR],
++				     n[LVTS_HWP_HOT]);
++	}
++	return len;
++}
++static DEVICE_ATTR_RO(hwp_status);
++
++static struct attribute *lvts_attrs[] = {
++	&dev_attr_hwp_status.attr,
++	NULL
++};
++
++static umode_t lvts_attr_visible(struct kobject *kobj, struct attribute *attr, int n)
++{
++	struct lvts_domain *lvts_td = dev_get_drvdata(kobj_to_dev(kobj));
++
++	return lvts_td && lvts_td->rgu ? attr->mode : 0;
++}
++
++static const struct attribute_group lvts_group = {
++	.attrs = lvts_attrs,
++	.is_visible = lvts_attr_visible,
++};
++__ATTRIBUTE_GROUPS(lvts);
++
+ static int lvts_probe(struct platform_device *pdev)
+ {
+ 	const struct lvts_data *lvts_data;
+@@ -1876,6 +2244,7 @@ static int lvts_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		return ret;
+ 
++	lvts_td->irq = irq;
+ 	platform_set_drvdata(pdev, lvts_td);
+ 
+ 	lvts_hwp_setup(dev, lvts_td);
+@@ -1891,8 +2260,14 @@ static void lvts_remove(struct platform_device *pdev)
+ 	lvts_td = platform_get_drvdata(pdev);
+ 
+ 	if (lvts_td->rgu) {
+-		cancel_delayed_work_sync(&lvts_td->hwp_work);
+-		lvts_hwp_disarm(lvts_td);
++		disable_irq(lvts_td->irq);
++		lvts_hwp_stop(lvts_td);
++		spin_lock(&lvts_hwp_lock);
++		list_del(&lvts_td->hwp_node);
++		spin_unlock(&lvts_hwp_lock);
++		/* the zones stay until devres is released: no restart on their reads */
++		for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
++			WRITE_ONCE(lvts_td->lvts_ctrl[i].hwp_temp, 0);
+ 	}
+ 
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
+@@ -1951,6 +2326,10 @@ static int lvts_suspend(struct device *dev)
+ 
+ 	lvts_td = dev_get_drvdata(dev);
+ 
++	/* noirq phase: the interrupt thread is done and cannot start another check */
++	if (lvts_td->rgu)
++		lvts_hwp_stop(lvts_td);
++
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+ 		lvts_ctrl_monitor_enable(dev, &lvts_td->lvts_ctrl[i], false);
+ 		usleep_range(100, 200);
+@@ -1979,6 +2358,9 @@ static int lvts_resume(struct device *dev)
+ 		lvts_ctrl_monitor_enable(dev, &lvts_td->lvts_ctrl[i], true);
+ 	}
+ 
++	if (lvts_td->rgu)
++		lvts_hwp_resume(lvts_td);
++
+ 	return 0;
+ }
+ 
+@@ -2621,7 +3003,13 @@ static const struct lvts_data mt6893_lvts_mcu_data = {
+ 	.def_calibration = 35000,
+ 	.num_cal_offsets = LVTS_NUM_CAL_OFFSETS_MT7988,
+ 	.ops = &lvts_platform_ops_mt7988,
+-	.drop_echo = true,
++	.check_samples = true,
++	/* vendor: 4 samples, drop min and max; 12 * 256 / 26 MHz = 118 us per interval */
++	.hw_filter = 0x2,
++	.period_unit = 12,
++	.group_interval = 1,
++	.filter_interval = 1,
++	.sensor_interval = 1,
+ };
+ 
+ static const struct lvts_data mt6893_lvts_ap_data = {
+@@ -2637,7 +3025,13 @@ static const struct lvts_data mt6893_lvts_ap_data = {
+ 	.def_calibration = 35000,
+ 	.num_cal_offsets = LVTS_NUM_CAL_OFFSETS_MT7988,
+ 	.ops = &lvts_platform_ops_mt7988,
+-	.drop_echo = true,
++	.check_samples = true,
++	/* vendor: 4 samples, drop min and max; 12 * 256 / 26 MHz = 118 us per interval */
++	.hw_filter = 0x2,
++	.period_unit = 12,
++	.group_interval = 1,
++	.filter_interval = 1,
++	.sensor_interval = 1,
+ };
+ 
+ static const struct lvts_data mt8195_lvts_mcu_data = {
+@@ -2722,6 +3116,7 @@ static struct platform_driver lvts_driver = {
+ 	.driver = {
+ 		.name = "mtk-lvts-thermal",
+ 		.of_match_table = lvts_of_match,
++		.dev_groups = lvts_groups,
+ 		.pm = &lvts_pm_ops,
+ 	},
+ };
