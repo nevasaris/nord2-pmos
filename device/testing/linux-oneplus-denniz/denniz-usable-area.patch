@@ -1,0 +1,279 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3714,3 +3714,16 @@
+ 		touchscreen-size-y = <2400>;
+ 	};
+ };
++
++/*
++ * This handset's panel is damaged at the bottom: use the upper 70 % (1680 of 2400 rows) for display
++ * and touch. Not a property of the model. simpledrm.usable_height and edt_ft5x06.usable_height override it.
++ */
++&{/chosen/framebuffer@78810000} {
++	denniz,usable-height = <1680>;
++	denniz,refresh-hz = <30>;
++};
++
++&{/i2c0@11015000/touchscreen@38} {
++	denniz,usable-height = <1680>;
++};
+diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
+--- a/drivers/gpu/drm/sysfb/simpledrm.c
++++ b/drivers/gpu/drm/sysfb/simpledrm.c
+@@ -2,7 +2,9 @@
+ 
+ #include <linux/aperture.h>
+ #include <linux/clk.h>
++#include <linux/dma-mapping.h>
+ #include <linux/minmax.h>
++#include <linux/moduleparam.h>
+ #include <linux/of_address.h>
+ #include <linux/of_clk.h>
+ #include <linux/of_reserved_mem.h>
+@@ -31,6 +33,8 @@
+ #include <drm/drm_of.h>
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
++#include <drm/drm_vblank.h>
++#include <drm/drm_vblank_helper.h>
+ 
+ #include "drm_sysfb_helper.h"
+ 
+@@ -40,6 +44,15 @@
+ #define DRIVER_MINOR	0
+ 
+ /*
++ * denniz: the lower part of this handset's panel is damaged. Only the first usable_height rows
++ * become the display mode; the rest is cleared once and never drawn again. A new value applies
++ * when the device is bound again.
++ */
++static unsigned int usable_height;
++module_param(usable_height, uint, 0644);
++MODULE_PARM_DESC(usable_height, "rows to use from the top (0 = \"denniz,usable-height\" of the framebuffer node, or all)");
++
++/*
+  * Helpers for simplefb
+  */
+ 
+@@ -574,8 +587,36 @@
+ 	DRM_SYSFB_PLANE_FORMAT_MODIFIERS,
+ };
+ 
++/*
++ * A GPU renders into our dumb buffers through dma-buf and need not be cache coherent (the Mali-G77
++ * is not), but the exporter gets no begin_cpu_access for its own buffers. Write back what the CPU
++ * drew, then drop stale lines, before copying to the screen. Safe for CPU and GPU rendering.
++ */
++static void simpledrm_primary_plane_helper_atomic_update(struct drm_plane *plane,
++							 struct drm_atomic_commit *state)
++{
++	struct drm_plane_state *plane_state = drm_atomic_get_new_plane_state(state, plane);
++	struct drm_gem_object *obj = drm_gem_fb_get_obj(plane_state->fb, 0);
++
++	if (obj && !drm_gem_is_imported(obj)) {
++		struct drm_gem_shmem_object *shmem = to_drm_gem_shmem_obj(obj);
++
++		if (shmem->sgt) {
++			dma_sync_sgtable_for_device(plane->dev->dev, shmem->sgt, DMA_TO_DEVICE);
++			dma_sync_sgtable_for_cpu(plane->dev->dev, shmem->sgt, DMA_FROM_DEVICE);
++		}
++	}
++
++	drm_sysfb_plane_helper_atomic_update(plane, state);
++}
++
+ static const struct drm_plane_helper_funcs simpledrm_primary_plane_helper_funcs = {
+-	DRM_SYSFB_PLANE_HELPER_FUNCS,
++	.begin_fb_access = drm_sysfb_plane_helper_begin_fb_access,
++	.end_fb_access = drm_gem_end_shadow_fb_access,
++	.atomic_check = drm_sysfb_plane_helper_atomic_check,
++	.atomic_update = simpledrm_primary_plane_helper_atomic_update,
++	.atomic_disable = drm_sysfb_plane_helper_atomic_disable,
++	.get_scanout_buffer = drm_sysfb_plane_helper_get_scanout_buffer,
+ };
+ 
+ static const struct drm_plane_funcs simpledrm_primary_plane_funcs = {
+@@ -585,10 +626,12 @@
+ 
+ static const struct drm_crtc_helper_funcs simpledrm_crtc_helper_funcs = {
+ 	DRM_SYSFB_CRTC_HELPER_FUNCS,
++	DRM_CRTC_HELPER_VBLANK_FUNCS,
+ };
+ 
+ static const struct drm_crtc_funcs simpledrm_crtc_funcs = {
+ 	DRM_SYSFB_CRTC_FUNCS,
++	DRM_CRTC_VBLANK_TIMER_FUNCS,
+ 	.destroy = drm_crtc_cleanup,
+ };
+ 
+@@ -622,6 +665,7 @@
+ 	struct drm_sysfb_device *sysfb;
+ 	struct drm_device *dev;
+ 	int width, height, stride;
++	u32 rows = 0, refresh = 0;
+ 	u16 width_mm = 0, height_mm = 0;
+ 	struct device_node *panel_node;
+ 	enum drm_panel_orientation orientation = DRM_MODE_PANEL_ORIENTATION_UNKNOWN;
+@@ -732,7 +776,20 @@
+ 		return ERR_PTR(-EINVAL);
+ 	}
+ 
+-	sysfb->fb_mode = drm_sysfb_mode(width, height, width_mm, height_mm);
++	/* The size checks and the mapping below still cover the whole framebuffer. */
++	if (of_node) {
++		of_property_read_u32(of_node, "denniz,usable-height", &rows);
++		of_property_read_u32(of_node, "denniz,refresh-hz", &refresh);
++	}
++	if (READ_ONCE(usable_height))
++		rows = READ_ONCE(usable_height);
++	if (!rows || rows > height)
++		rows = height;
++
++	sysfb->fb_mode = drm_sysfb_mode(width, rows, width_mm, height_mm);
++	/* Without a refresh interrupt this paces page flips, see DRM_CRTC_VBLANK_TIMER_FUNCS. */
++	if (refresh && refresh < 60)
++		sysfb->fb_mode.clock = width * rows * refresh / 1000;
+ 	sysfb->fb_format = format;
+ 	sysfb->fb_pitch = stride;
+ 
+@@ -810,6 +867,13 @@
+ 		iosys_map_set_vaddr_iomem(&sysfb->fb_addr, screen_base);
+ 	}
+ 
++	if (rows < height) {
++		iosys_map_memset(&sysfb->fb_addr, (size_t)rows * stride, 0,
++				 (size_t)(height - rows) * stride);
++		drm_info(dev, "using rows 0-%u of %d, the rest stays black\n", rows - 1, height);
++		height = rows;
++	}
++
+ 	/*
+ 	 * Modesetting
+ 	 */
+@@ -876,6 +940,10 @@
+ 	if (ret)
+ 		return ERR_PTR(ret);
+ 
++	ret = drm_vblank_init(dev, 1);
++	if (ret)
++		return ERR_PTR(ret);
++
+ 	drm_mode_config_reset(dev);
+ 
+ 	return sdev;
+@@ -887,8 +955,34 @@
+ 
+ DEFINE_DRM_GEM_FOPS(simpledrm_fops);
+ 
++/* Map new buffers for DMA at once: no dirty line is then left to overwrite what a GPU renders. */
++static int simpledrm_dumb_create(struct drm_file *file, struct drm_device *dev,
++				 struct drm_mode_create_dumb *args)
++{
++	struct drm_gem_object *obj;
++	struct sg_table *sgt;
++	int ret;
++
++	ret = drm_gem_shmem_dumb_create(file, dev, args);
++	if (ret)
++		return ret;
++
++	obj = drm_gem_object_lookup(file, args->handle);
++	if (!obj)
++		return -ENOENT;
++	sgt = drm_gem_shmem_get_pages_sgt(to_drm_gem_shmem_obj(obj));
++	drm_gem_object_put(obj);
++	if (IS_ERR(sgt)) {
++		drm_gem_handle_delete(file, args->handle);
++		return PTR_ERR(sgt);
++	}
++
++	return 0;
++}
++
+ static struct drm_driver simpledrm_driver = {
+-	DRM_GEM_SHMEM_DRIVER_OPS,
++	.gem_prime_import	= drm_gem_shmem_prime_import_no_map,
++	.dumb_create		= simpledrm_dumb_create,
+ 	DRM_FBDEV_SHMEM_DRIVER_OPS,
+ 	.name			= DRIVER_NAME,
+ 	.desc			= DRIVER_DESC,
+@@ -927,6 +1021,10 @@
+ 	struct drm_device *dev;
+ 	int ret;
+ 
++	ret = dma_coerce_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(64));
++	if (ret)
++		return ret;
++
+ 	sdev = simpledrm_device_create(&simpledrm_driver, pdev);
+ 	if (IS_ERR(sdev))
+ 		return PTR_ERR(sdev);
+diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -94,6 +94,11 @@
+ 	GENERIC_FT,
+ };
+ 
++/* denniz: ignore the damaged lower part of the panel (see simpledrm.usable_height) */
++static unsigned int usable_height;
++module_param(usable_height, uint, 0444);
++MODULE_PARM_DESC(usable_height, "ignore touches at and below this row (0 = \"denniz,usable-height\" property, or none)");
++
+ struct edt_reg_addr {
+ 	int reg_threshold;
+ 	int reg_report_rate;
+@@ -146,6 +151,9 @@
+ 	enum edt_ver version;
+ 	unsigned int crc_errors;
+ 	unsigned int header_errors;
++
++	unsigned int usable_height;	/* 0: all rows */
++	unsigned long ignored;		/* contacts that reached an unusable row */
+ };
+ 
+ struct edt_i2c_chip_data {
+@@ -295,6 +303,17 @@
+ 	.write = edt_M06_i2c_write,
+ };
+ 
++/* A contact that lands on or reaches an unusable row is over, until the finger is lifted. */
++static bool edt_ft5x06_contact_active(struct edt_ft5x06_ts_data *tsdata, int id, int type, int y)
++{
++	if (type == TOUCH_EVENT_DOWN || type == TOUCH_EVENT_UP)
++		tsdata->ignored &= ~BIT(id);
++	if (type != TOUCH_EVENT_UP && tsdata->usable_height && y >= tsdata->usable_height)
++		tsdata->ignored |= BIT(id);
++
++	return type != TOUCH_EVENT_UP && !(tsdata->ignored & BIT(id));
++}
++
+ static irqreturn_t edt_ft5x06_ts_isr(int irq, void *dev_id)
+ {
+ 	struct edt_ft5x06_ts_data *tsdata = dev_id;
+@@ -336,7 +355,7 @@
+ 
+ 		input_mt_slot(tsdata->input, id);
+ 		if (input_mt_report_slot_state(tsdata->input, MT_TOOL_FINGER,
+-					       type != TOUCH_EVENT_UP))
++					       edt_ft5x06_contact_active(tsdata, id, type, y)))
+ 			touchscreen_report_pos(tsdata->input, &tsdata->prop,
+ 					       x, y, true);
+ 	}
+@@ -1301,6 +1320,15 @@
+ 
+ 	touchscreen_parse_properties(input, true, &tsdata->prop);
+ 
++	/* Shorten the axis as well: user space maps its range to the (shorter) display mode. */
++	device_property_read_u32(&client->dev, "denniz,usable-height", &tsdata->usable_height);
++	if (usable_height)
++		tsdata->usable_height = usable_height;
++	if (tsdata->usable_height > input_abs_get_max(input, ABS_MT_POSITION_Y))
++		tsdata->usable_height = 0;
++	if (tsdata->usable_height)
++		input_abs_set_max(input, ABS_MT_POSITION_Y, tsdata->usable_height - 1);
++
+ 	error = input_mt_init_slots(input, tsdata->max_support_points,
+ 				    INPUT_MT_DIRECT);
+ 	if (error) {

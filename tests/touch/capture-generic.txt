@@ -1,0 +1,88 @@
+# Slot 0 events of the generic reader on the DN2103, 2026-12-28, single-finger taps near the centre (evtest).
+# One frame per line. The first, incomplete frame is left out. + new contact, - contact ended.
++ Y0 -
++ -
++ Y257 -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ Y0 Y255
+Y0 Y255
+Y257 -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ Y0 - + Y255
+Y0 - + Y255
+Y257 X674 Y1285
+X0 Y257 X674 Y1285
+X0 Y257 X674 Y1285
+X0 Y257 X674 Y1285
+X0 Y257 X674 Y1285
+X0 Y257 X674 Y1285
+X0 Y257 X674 Y1285
+X0 Y257 X674 Y1285
+X0 Y0 X3999 Y1285 -
++ X0 Y0 X3999 Y1285 -
++ X0 Y257 -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ Y0 -
++ -
++ Y257 -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++
+Y0
+Y257 -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ Y0 Y255
+Y0 Y255
+Y257 X1927 Y1028 -
++ X0 Y257 X1927 Y1028 -
++ X0 Y257 X1927 Y1028 -
++ X0 Y257 X1927 Y1028 -
++ X0 Y257 X1927 Y1028 -
++ X0 Y257 X1927 Y1028 -
++ X0 Y0 X1927 Y1028 X0 Y255
+Y0 X1927 Y1028 X0 Y255
+Y257 -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -
++ -

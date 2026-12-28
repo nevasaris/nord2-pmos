@@ -1,0 +1,37 @@
+# Every read of ft3518_trace on the DN2103, 2026-12-28, newest first; ff at the end left out. Made in the order
+# used (0x01+15, then more), by-1 (0x00+20), by-8 (0x00+24), head (0x01+15), all (0x00+63).
+all: 00 00 00 42 5a 04 74 30 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+head: 00 00 00 42 5a 04 74 30 00 ff ff ff ff ff ff
+by-8: 00 00 00 42 5a 04 74 30 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 00 42 5a 04 74 30 00 ff ff ff ff ff ff ff ff ff ff ff
+used: ff 00 00 00 00 00 00 42 5a 5a 04 04 74 74 30 00 ff ff ff ff ff ff ff ff
+all: 00 00 00 00 00 00 00 42 42 5a 5a 04 04 74 30 30 00 00 ff ff ff ff ff ff
+head: ff 00 00 00 00 00 00 42 5a 5a 04 04 74 74 30
+by-8: 00 00 00 00 00 00 00 42 5a 00 00 ff ff ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 00 42 5a 04 74 30 00 ff ff ff ff ff ff ff ff ff ff ff
+used: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+all: 00 00 00 00 00 01 01 82 82 5a 5a 04 04 74 34 34 0b 0b ff ff ff ff ff ff
+head: ff 00 00 00 01 01 01 82 5a 5a 04 04 74 74 34
+by-8: 00 00 00 00 00 01 01 82 5a 0b 0b ff ff ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff
+used: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+all: 00 00 01 82 82 5a 5a 04 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff ff
+head: ff 00 01 01 5a 04 74 34 0c ff ff ff ff ff ff
+by-8: 00 00 01 82 5a 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 01 82 5a 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff
+used: 01 00 01 01 82 5a 04 74 0b ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+all: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+head: 00 00 01 82 04 74 34 0b ff ff ff ff ff ff ff
+by-8: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff
+used: ff 00 00 00 01 01 01 82 5a 5a 04 04 74 74 34 0b ff ff ff ff ff ff ff ff
+all: 00 00 01 02 5a 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+head: 00 00 01 02 5a 04 74 34 0c ff ff ff ff ff ff
+by-8: 00 00 01 02 5a 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 01 02 5a 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff
+used: 00 00 00 00 01 01 01 02 5a 5a 04 04 74 74 34 0c ff ff ff ff ff ff ff ff
+all: 00 ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+head: ff 00 00 ff ff ff ff ff ff ff ff ff ff ff ff
+by-8: 00 ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+used: ff 00 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff

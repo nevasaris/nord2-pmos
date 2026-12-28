@@ -1,0 +1,253 @@
+FT3518 touch packets as in the stock OnePlus driver, for the OnePlus Nord 2 (DN2103).
+
+The generic reader takes 63 bytes from register 0x00 and trusts all ten records. On this phone bytes of a
+burst read arrive twice, which became bogus presses, releases and positions. Read and check packets like
+OnePlusOSS/android_kernel_oneplus_mt6893 48f1797695e2, Focal/ft3518/focal_drivers_ft3518.c
+(fts_u32_trigger_reason, fts_get_touch_points) instead, and reject a packet that breaks the format.
+
+On this board, and only here, read one register at a time. Live on 2026-12-28 the 15-byte read was rejected
+again and again and an 8-byte read was sometimes wrong; single registers gave clean touches. The cause (chip
+or I2C controller) is not known. Nothing is written to the chip. Other chips keep the generic reader.
+
+diff --git a/drivers/input/touchscreen/edt-ft5x06.c b/drivers/input/touchscreen/edt-ft5x06.c
+--- a/drivers/input/touchscreen/edt-ft5x06.c
++++ b/drivers/input/touchscreen/edt-ft5x06.c
+@@ -25,6 +25,7 @@
+ #include <linux/irq.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/property.h>
+ #include <linux/ratelimit.h>
+ #include <linux/regmap.h>
+@@ -99,6 +100,17 @@
+ module_param(usable_height, uint, 0444);
+ MODULE_PARM_DESC(usable_height, "ignore touches at and below this row (0 = \"denniz,usable-height\" property, or none)");
+ 
++/*
++ * FT3518 on the OnePlus Nord 2: bytes of a burst read arrive twice, at varying places, even in reads of
++ * eight bytes. Single registers read correctly. Why is not known. Other boards read as the stock driver.
++ */
++static unsigned int ft3518_trace;
++module_param(ft3518_trace, uint, 0644);
++MODULE_PARM_DESC(ft3518_trace, "FT3518: log the raw bytes of this many packets, read in several ways (0 = off)");
++static unsigned int ft3518_chunk;
++module_param(ft3518_chunk, uint, 0644);
++MODULE_PARM_DESC(ft3518_chunk, "FT3518: read at most this many bytes at once (0 = 1 on the OnePlus Nord 2, else as the stock driver)");
++
+ struct edt_reg_addr {
+ 	int reg_threshold;
+ 	int reg_report_rate;
+@@ -154,10 +166,13 @@
+ 
+ 	unsigned int usable_height;	/* 0: all rows */
+ 	unsigned long ignored;		/* contacts that reached an unusable row */
++	bool ft3518;			/* packets as in the OnePlus driver */
++	unsigned int read_chunk;	/* FT3518: bytes per read on this board, 0: no limit */
+ };
+ 
+ struct edt_i2c_chip_data {
+ 	int  max_support_points;
++	bool ft3518;
+ };
+ 
+ static const struct regmap_config edt_ft5x06_i2c_regmap_config = {
+@@ -367,6 +382,172 @@
+ 	return IRQ_HANDLED;
+ }
+ 
++/*
++ * FT3518 packets, after OnePlus' focal_drivers_ft3518.c: registers 0x01 to 0x3e hold a state byte, the
++ * number of contacts and up to ten records of six bytes. The first record with ID 15 (all 0xff) ends the
++ * list; nothing after it is valid. The first read covers two records and the first byte of the third.
++ * Reading up to 0x3e ends the packet.
++ */
++#define FT3518_REG_HEAD			0x01
++#define FT3518_HEAD_LEN			15
++#define FT3518_REG_TAIL			0x10
++#define FT3518_TAIL_LEN			47
++#define FT3518_REG_LAST			0x3e
++#define FT3518_PACKET_LEN		(FT3518_HEAD_LEN + FT3518_TAIL_LEN)
++#define FT3518_CONTACTS			10
++#define FT3518_ID_NONE			15
++
++struct edt_ft3518_contact {
++	u8 type;
++	u16 x;
++	u16 y;
++};
++
++/*
++ * Fills contacts[ID] and returns the mask of reported IDs. A packet that breaks any rule is rejected as a
++ * whole. Positions are whole display pixels; the quarter pixels in the fifth byte are not used.
++ */
++static int edt_ft3518_parse(const u8 *buf, unsigned int max_x, unsigned int max_y,
++			    struct edt_ft3518_contact *contacts)
++{
++	unsigned int count = buf[1];
++	int i, seen = 0;
++
++	if (count > FT3518_CONTACTS)
++		return -EBADMSG;
++
++	for (i = 0; i < FT3518_CONTACTS; i++) {
++		const u8 *record = &buf[2 + 6 * i];
++		unsigned int id = record[2] >> 4;
++		struct edt_ft3518_contact c = {
++			.type = record[0] >> 6,
++			.x = get_unaligned_be16(record) & 0x0fff,
++			.y = get_unaligned_be16(record + 2) & 0x0fff,
++		};
++
++		if (id == FT3518_ID_NONE)
++			break;
++		if (id >= FT3518_CONTACTS || (seen & BIT(id)) || c.type == TOUCH_EVENT_RESERVED)
++			return -EBADMSG;
++		if (c.type != TOUCH_EVENT_UP && (!count || c.x > max_x || c.y > max_y))
++			return -EBADMSG;
++
++		contacts[id] = c;
++		seen |= BIT(id);
++	}
++
++	return seen ?: -ENODATA;
++}
++
++static unsigned int edt_ft3518_board_chunk(void)
++{
++	return of_machine_is_compatible("oneplus,denniz") ? 1 : 0;
++}
++
++static int edt_ft3518_read(struct edt_ft5x06_ts_data *tsdata, unsigned int reg, u8 *buf, int len,
++			   unsigned int chunk)
++{
++	int done, part, error;
++
++	for (done = 0; done < len; done += part) {
++		part = chunk ? min_t(unsigned int, chunk, len - done) : len;
++		error = regmap_bulk_read(tsdata->regmap, reg + done, buf + done, part);
++		if (error)
++			return error;
++	}
++
++	return 0;
++}
++
++/* Only reads registers, and only after the packet was handled. It seems to keep a packet until the next one. */
++static void edt_ft3518_trace(struct edt_ft5x06_ts_data *tsdata, const u8 *packet, int result,
++			     unsigned int chunk)
++{
++	struct device *dev = &tsdata->client->dev;
++	u8 by_one[20], by_eight[24], head[FT3518_HEAD_LEN], all[FT3518_PACKET_LEN + 1];
++
++	/* Printing can take longer than the time to the next packet: read everything first. */
++	if (edt_ft3518_read(tsdata, 0x00, by_one, sizeof(by_one), 1) ||
++	    edt_ft3518_read(tsdata, 0x00, by_eight, sizeof(by_eight), 8) ||
++	    edt_ft3518_read(tsdata, FT3518_REG_HEAD, head, sizeof(head), 0) ||
++	    edt_ft3518_read(tsdata, 0x00, all, sizeof(all), 0)) {
++		dev_info(dev, "ft3518 trace: read failed\n");
++		return;
++	}
++
++	dev_info(dev, "ft3518 used, chunk %u, result %d: %*ph\n", chunk, result,
++		 FT3518_PACKET_LEN, packet);
++	dev_info(dev, "ft3518 00+20 by 1: %*ph\n", (int)sizeof(by_one), by_one);
++	dev_info(dev, "ft3518 00+24 by 8: %*ph\n", (int)sizeof(by_eight), by_eight);
++	dev_info(dev, "ft3518 01+15 at once: %*ph\n", (int)sizeof(head), head);
++	dev_info(dev, "ft3518 00+63 at once: %*ph\n", (int)sizeof(all), all);
++}
++
++static irqreturn_t edt_ft3518_isr(int irq, void *dev_id)
++{
++	struct edt_ft5x06_ts_data *tsdata = dev_id;
++	struct device *dev = &tsdata->client->dev;
++	struct edt_ft3518_contact contacts[FT3518_CONTACTS];
++	unsigned int chunk = READ_ONCE(ft3518_chunk) ?: tsdata->read_chunk;
++	u8 buf[FT3518_PACKET_LEN];
++	int id, seen, error;
++	unsigned int last;
++
++	memset(buf, 0xff, sizeof(buf));
++	error = edt_ft3518_read(tsdata, FT3518_REG_HEAD, buf, FT3518_HEAD_LEN, chunk);
++	if (error)
++		goto err_read;
++
++	if (buf[0] == 0xff && buf[1] == 0x00 && buf[2] == 0xff) {
++		seen = -ENODATA;	/* the chip woke up: no packet yet */
++		goto out;
++	}
++
++	if (buf[FT3518_HEAD_LEN - 1] == 0xff)
++		error = regmap_read(tsdata->regmap, FT3518_REG_LAST, &last);
++	else
++		error = edt_ft3518_read(tsdata, FT3518_REG_TAIL, buf + FT3518_HEAD_LEN,
++					FT3518_TAIL_LEN, chunk);
++	if (error)
++		goto err_read;
++
++	if (buf[0] == 0xff && buf[1] == 0xff && buf[2] == 0xff)
++		seen = 0;		/* the firmware restarted: every contact is gone */
++	else
++		seen = edt_ft3518_parse(buf, tsdata->prop.max_x, tsdata->prop.max_y, contacts);
++
++	if (seen == -EBADMSG)
++		dev_warn_ratelimited(dev, "ft3518 malformed packet: %*ph\n", FT3518_HEAD_LEN, buf);
++	if (seen < 0)
++		goto out;
++
++	for (id = 0; id < FT3518_CONTACTS; id++) {
++		const struct edt_ft3518_contact *c = &contacts[id];
++		bool listed = seen & BIT(id);
++
++		/* A contact that is no longer listed has ended. */
++		input_mt_slot(tsdata->input, id);
++		if (input_mt_report_slot_state(tsdata->input, MT_TOOL_FINGER,
++					       edt_ft5x06_contact_active(tsdata, id,
++									 listed ? c->type : TOUCH_EVENT_UP,
++									 listed ? c->y : 0)))
++			touchscreen_report_pos(tsdata->input, &tsdata->prop, c->x, c->y, true);
++	}
++	input_mt_report_pointer_emulation(tsdata->input, true);
++	input_sync(tsdata->input);
++
++out:
++	if (READ_ONCE(ft3518_trace)) {
++		ft3518_trace--;
++		edt_ft3518_trace(tsdata, buf, seen, chunk);
++	}
++	return IRQ_HANDLED;
++
++err_read:
++	dev_err_ratelimited(dev, "Unable to fetch data, error: %d\n", error);
++	return IRQ_HANDLED;
++}
++
+ struct edt_ft5x06_attribute {
+ 	struct device_attribute dattr;
+ 	size_t field_offset;
+@@ -1176,6 +1357,8 @@
+ 	}
+ 
+ 	tsdata->max_support_points = chip_data->max_support_points;
++	tsdata->ft3518 = chip_data->ft3518;
++	tsdata->read_chunk = edt_ft3518_board_chunk();
+ 
+ 	tsdata->vcc = devm_regulator_get(&client->dev, "vcc");
+ 	if (IS_ERR(tsdata->vcc))
+@@ -1342,7 +1525,7 @@
+ 	irq_flags |= IRQF_ONESHOT;
+ 
+ 	error = devm_request_threaded_irq(&client->dev, client->irq,
+-					  NULL, edt_ft5x06_ts_isr, irq_flags,
++					  NULL, tsdata->ft3518 ? edt_ft3518_isr : edt_ft5x06_ts_isr, irq_flags,
+ 					  client->name, tsdata);
+ 	if (error) {
+ 		dev_err(&client->dev, "Unable to request touchscreen IRQ.\n");
+@@ -1485,6 +1668,7 @@
+ 
+ static const struct edt_i2c_chip_data edt_ft3518_data = {
+ 	.max_support_points = 10,
++	.ft3518 = true,
+ };
+ 
+ static const struct edt_i2c_chip_data edt_ft5452_data = {

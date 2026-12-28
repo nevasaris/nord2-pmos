@@ -1,0 +1,20 @@
+# FT3518 packets of one tap on the DN2103, 2026-12-28, as printed by ft3518_trace (newest first, shortened).
+# used N: what the driver parsed, from register 0x01, with chunk N (0: burst). by-1: registers from 0x00, read singly.
+by-1: 00 00 00 42 5a 04 74 30 00 ff ff ff ff ff ff ff ff ff ff ff
+used 0 -74: ff 00 00 00 00 00 00 42 5a 5a 04 04 74 74 30 00 ff ff ff ff
+by-1: 00 00 00 42 5a 04 74 30 00 ff ff ff ff ff ff ff ff ff ff ff
+used 0 -74: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff
+used 0 -74: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 01 82 5a 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff
+used 0 -74: 01 00 01 01 82 5a 04 74 0b ff ff ff ff ff ff ff ff ff ff ff
+by-1: 00 00 01 82 5a 04 74 34 0b ff ff ff ff ff ff ff ff ff ff ff
+used 0 -74: ff 00 00 00 01 01 01 82 5a 5a 04 04 74 74 34 0b ff ff ff ff
+by-1: 00 00 01 02 5a 04 74 34 0c ff ff ff ff ff ff ff ff ff ff ff
+used 0 -74: 00 00 00 00 01 01 01 02 5a 5a 04 04 74 74 34 0c ff ff ff ff
+by-1: 00 ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+used 0 -61: ff 00 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+used 1 1: 00 00 42 04 04 8e b0 00 ff ff ff ff ff ff ff ff ff ff ff ff
+used 1 1: 00 01 82 04 04 8e b4 0b ff ff ff ff ff ff ff ff ff ff ff ff
+used 1 1: 00 01 82 04 04 8e b4 0b ff ff ff ff ff ff ff ff ff ff ff ff
+used 1 -61: ff 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
