@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.**
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** Next change (R11 automatic over-temperature charge stop) is offline only; its supervised plan is in [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md).
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 

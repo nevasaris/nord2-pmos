@@ -1,0 +1,701 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+--- a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
+@@ -6,7 +6,9 @@
+  * drivers/misc/mediatek/thermal/mt6893/src/mtk_lvts_tc.c), so the mainline
+  * mt8192 LVTS data is reused. CPU zones always have mainline idle-injection
+  * cooling (passive trip at 75 C, 100 ms passive polling), and retain MCUPM CPUFreq maps for later;
+- * every zone keeps a 'hot' trip at 115 C.
++ * every zone keeps a 'hot' trip at 115 C. A 55 C passive trip (5 C hysteresis,
++ * release at 50 C) maps to the MP2650 limiting-only charge inhibitor so SoC
++ * heat stops charging well below the 60 C test stop limit and 115 C hot trip.
+  * The MT6893 compatibles add the vendor hardware thermal reset (TOPRGU, 117 C like the vendor
+  * TZCPU trip 0) and filtered mode on the AP domain. No GPU cooling yet: changing the MFGPLL
+  * rate while the GPU runs from it hung the boot (the vendor first moves mfg_sel to a sub clock).
+@@ -73,6 +75,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_b0_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -88,6 +95,10 @@
+ 							 <&cpu7 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu4_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_b0_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -111,6 +122,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_b1_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -126,6 +142,10 @@
+ 							 <&cpu7 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu5_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_b1_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -149,6 +169,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_b2_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -164,6 +189,10 @@
+ 							 <&cpu7 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu6_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_b2_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -187,6 +216,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_b3_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -202,6 +236,10 @@
+ 							 <&cpu7 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu7_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_b3_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -225,6 +263,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_l0_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -238,6 +281,10 @@
+ 					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu0_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_l0_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -261,6 +308,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_l1_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -274,6 +326,10 @@
+ 					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu1_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_l1_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -297,6 +353,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_l2_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -310,6 +371,10 @@
+ 					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu2_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_l2_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -333,6 +398,11 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cpu_l3_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
+ 			};
+ 
+ 			cooling-maps {
+@@ -346,6 +416,10 @@
+ 					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
+ 							 <&cpu3_thermal_idle 75 100>;
+ 				};
++				map2 {
++					trip = <&cpu_l3_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -359,6 +433,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				vpu0_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&vpu0_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -372,6 +458,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				vpu1_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&vpu1_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -385,6 +483,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				gpu0_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&gpu0_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -398,6 +508,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				gpu1_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&gpu1_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -411,6 +533,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				infra_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&infra_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -424,6 +558,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				cam_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&cam_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -437,6 +583,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				md0_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&md0_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -450,6 +608,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				md1_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&md1_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 
+@@ -463,6 +633,18 @@
+ 					hysteresis = <2000>;
+ 					type = "hot";
+ 				};
++				md2_charge: trip-charge {
++					temperature = <55000>;
++					hysteresis = <5000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&md2_charge>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
+ 			};
+ 		};
+ 	};
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3586,10 +3586,43 @@
+ 	#size-cells = <0>;
+ 	clocks = <&imp_iic_wrap_c 2>;
+ 
+-	/* MP2650-family charger: limiting-only control, probe never writes */
+-	charger@5c {
++	/* MP2650-family charger: limiting-only control, probe never writes.
++	 * Also the battery thermal sensor (via the gauge) and the charge-inhibit
++	 * cooling device for the automatic over-temperature policy. */
++	mp2650_charger: charger@5c {
+ 		compatible = "mps,mp2650";
+ 		reg = <0x5c>;
++		#cooling-cells = <2>;
++		#thermal-sensor-cells = <0>;
++	};
++};
++
++
++/ {
++	thermal-zones {
++		/* Battery temperature from the bq28z610 gauge through the charger
++		 * driver. Inhibit at 40 C with 3 C hysteresis (release at 37 C),
++		 * below the 42 C test stop limit and 45 C warranty band. */
++		battery-thermal {
++			polling-delay = <5000>;
++			polling-delay-passive = <2000>;
++			thermal-sensors = <&mp2650_charger>;
++
++			trips {
++				battery_inhibit: trip-inhibit {
++					temperature = <40000>;
++					hysteresis = <3000>;
++					type = "passive";
++				};
++			};
++
++			cooling-maps {
++				map0 {
++					trip = <&battery_inhibit>;
++					cooling-device = <&mp2650_charger 0 1>;
++				};
++			};
++		};
+ 	};
+ };
+ 
+diff --git a/drivers/power/supply/mp2650_charger.c b/drivers/power/supply/mp2650_charger.c
+--- a/drivers/power/supply/mp2650_charger.c
++++ b/drivers/power/supply/mp2650_charger.c
+@@ -9,6 +9,13 @@
+  * limit, never enables fast charge, and never changes NTC or protection
+  * settings. Probe only reads; the boot state is left as found.
+  *
++ * A thermal cooling device (state 1 = inhibit charge, 0 = release) lets the
++ * kernel thermal framework stop charging above a trip and resume below its
++ * hysteresis. A battery thermal zone reads the gauge temperature and reports
++ * a fail-safe high reading when the gauge is missing or unreadable so that
++ * charging stays inhibited rather than silently continuing. The policy only
++ * ever clears or restores CHG_EN relative to the boot state.
++ *
+  * Register definitions come from the vendor header as decoded in
+  * PHASE-3D-COOLING-CHARGING.md. The chip has not been identified exactly
+  * (register 0x15 reads 0x1D), so assume only these bits are known.
+@@ -18,22 +25,35 @@
+ #include <linux/device.h>
+ #include <linux/err.h>
+ #include <linux/i2c.h>
++#include <linux/jiffies.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+ #include <linux/mutex.h>
+ #include <linux/of.h>
+ #include <linux/power_supply.h>
+ #include <linux/property.h>
++#include <linux/thermal.h>
++#include <linux/workqueue.h>
+ 
+ #define MP2650_REG_CHG_CTRL	0x08
+ #define MP2650_CHG_EN		BIT(4)
+ /* Write-1-to-clear control bits: never write them as 1 from this driver. */
+ #define MP2650_CTRL_W1C		(BIT(7) | BIT(6))
+ 
++/* Gauge power supply name on Denniz: "bq28z610-<ida id>", first id is 0. */
++#define MP2650_BATTERY_SUPPLY	"bq28z610-0"
++/* Must stay above the 40 C battery inhibit trip; not a measurement. */
++#define MP2650_FAILSAFE_TEMP_MC	45000
++/* Retry interval for a failed charge-state write. */
++#define MP2650_RETRY_MS		5000
++
+ struct mp2650_charger {
+ 	struct i2c_client *client;
+ 	struct power_supply *psy;
+ 	struct mutex lock;	/* serialises the read-modify-write of 0x08 */
++	struct delayed_work retry_work;
++	bool inhibit_manual;	/* charge_behaviour user request */
++	unsigned long cdev_state;	/* thermal cooling device state, 0 or 1 */
+ };
+ 
+ /*
+@@ -99,6 +119,50 @@
+ 	return 0;
+ }
+ 
++static bool mp2650_desired_enable(struct mp2650_charger *chg)
++{
++	return !chg->inhibit_manual && !chg->cdev_state;
++}
++
++static void mp2650_schedule_retry(struct mp2650_charger *chg)
++{
++	if (!delayed_work_pending(&chg->retry_work))
++		schedule_delayed_work(&chg->retry_work,
++				      msecs_to_jiffies(MP2650_RETRY_MS));
++}
++
++/* Called with chg->lock held. */
++static int mp2650_apply_locked(struct mp2650_charger *chg)
++{
++	int ret;
++
++	ret = mp2650_set_chg_en(chg, mp2650_desired_enable(chg));
++	if (ret)
++		mp2650_schedule_retry(chg);
++	return ret;
++}
++
++static void mp2650_retry_work(struct work_struct *work)
++{
++	struct mp2650_charger *chg = container_of(work, struct mp2650_charger,
++						  retry_work.work);
++	int ret;
++
++	mutex_lock(&chg->lock);
++	ret = mp2650_apply_locked(chg);
++	mutex_unlock(&chg->lock);
++	if (ret)
++		dev_warn_ratelimited(&chg->client->dev,
++				     "charge state retry failed: %d\n", ret);
++}
++
++static void mp2650_cancel_work(void *data)
++{
++	struct mp2650_charger *chg = data;
++
++	cancel_delayed_work_sync(&chg->retry_work);
++}
++
+ static int mp2650_get_property(struct power_supply *psy,
+ 			       enum power_supply_property psp,
+ 			       union power_supply_propval *val)
+@@ -130,18 +194,28 @@
+ 	if (psp != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
+ 		return -EINVAL;
+ 
++	mutex_lock(&chg->lock);
+ 	switch (val->intval) {
+ 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++		/* Never let a manual write override an active thermal inhibit. */
++		if (chg->cdev_state) {
++			mutex_unlock(&chg->lock);
++			dev_warn(&chg->client->dev,
++				 "charge release refused: thermal inhibit active\n");
++			return -EBUSY;
++		}
++		chg->inhibit_manual = false;
++		break;
+ 	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		chg->inhibit_manual = true;
+ 		break;
+ 	default:
+ 		/* Never force discharge, wake charging, or take any other mode. */
++		mutex_unlock(&chg->lock);
+ 		return -EINVAL;
+ 	}
+ 
+-	mutex_lock(&chg->lock);
+-	ret = mp2650_set_chg_en(chg,
+-				val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
++	ret = mp2650_apply_locked(chg);
+ 	mutex_unlock(&chg->lock);
+ 	return ret;
+ }
+@@ -152,6 +226,81 @@
+ 	return psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
+ }
+ 
++static int mp2650_cdev_get_max_state(struct thermal_cooling_device *cdev,
++				     unsigned long *state)
++{
++	*state = 1;
++	return 0;
++}
++
++static int mp2650_cdev_get_cur_state(struct thermal_cooling_device *cdev,
++				     unsigned long *state)
++{
++	struct mp2650_charger *chg = cdev->devdata;
++
++	*state = READ_ONCE(chg->cdev_state);
++	return 0;
++}
++
++static int mp2650_cdev_set_cur_state(struct thermal_cooling_device *cdev,
++				     unsigned long state)
++{
++	struct mp2650_charger *chg = cdev->devdata;
++	int ret = 0;
++
++	if (state > 1)
++		return -EINVAL;
++
++	mutex_lock(&chg->lock);
++	if (state != chg->cdev_state) {
++		WRITE_ONCE(chg->cdev_state, state);
++		ret = mp2650_apply_locked(chg);
++	}
++	mutex_unlock(&chg->lock);
++	if (ret)
++		dev_warn(&chg->client->dev,
++			 "thermal %s request failed: %d; retrying\n",
++			 state ? "inhibit" : "release", ret);
++	return ret;
++}
++
++static int mp2650_battery_get_temp(struct thermal_zone_device *tz, int *temp)
++{
++	struct mp2650_charger *chg = thermal_zone_device_priv(tz);
++	struct power_supply *psy;
++	union power_supply_propval val;
++	int ret;
++
++	psy = power_supply_get_by_name(MP2650_BATTERY_SUPPLY);
++	if (!psy) {
++		dev_warn_ratelimited(&chg->client->dev,
++				     "battery gauge missing; reporting fail-safe temperature\n");
++		*temp = MP2650_FAILSAFE_TEMP_MC;
++		return 0;
++	}
++
++	ret = power_supply_get_property(psy, POWER_SUPPLY_PROP_TEMP, &val);
++	power_supply_put(psy);
++	if (ret) {
++		dev_warn_ratelimited(&chg->client->dev,
++				     "battery temperature read failed: %d; reporting fail-safe temperature\n",
++				     ret);
++		*temp = MP2650_FAILSAFE_TEMP_MC;
++		return 0;
++	}
++
++	if (val.intval < -200 || val.intval > 800) {
++		dev_warn_ratelimited(&chg->client->dev,
++				     "battery temperature out of range: %d; reporting fail-safe temperature\n",
++				     val.intval);
++		*temp = MP2650_FAILSAFE_TEMP_MC;
++		return 0;
++	}
++
++	*temp = val.intval * 100;
++	return 0;
++}
++
+ static const enum power_supply_property mp2650_props[] = {
+ 	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ };
+@@ -168,10 +317,22 @@
+ 	.property_is_writeable	= mp2650_property_is_writeable,
+ };
+ 
++static const struct thermal_cooling_device_ops mp2650_cdev_ops = {
++	.get_max_state	= mp2650_cdev_get_max_state,
++	.get_cur_state	= mp2650_cdev_get_cur_state,
++	.set_cur_state	= mp2650_cdev_set_cur_state,
++};
++
++static const struct thermal_zone_device_ops mp2650_tz_ops = {
++	.get_temp	= mp2650_battery_get_temp,
++};
++
+ static int mp2650_probe(struct i2c_client *client)
+ {
+ 	struct device *dev = &client->dev;
+ 	struct power_supply_config cfg = {};
++	struct thermal_cooling_device *cdev;
++	struct thermal_zone_device *tz;
+ 	struct mp2650_charger *chg;
+ 	u8 ctrl;
+ 	int ret;
+@@ -182,6 +343,10 @@
+ 
+ 	chg->client = client;
+ 	mutex_init(&chg->lock);
++	INIT_DELAYED_WORK(&chg->retry_work, mp2650_retry_work);
++	ret = devm_add_action_or_reset(dev, mp2650_cancel_work, chg);
++	if (ret)
++		return ret;
+ 	i2c_set_clientdata(client, chg);
+ 
+ 	/* Read only: report the state left by the bootloader, change nothing. */
+@@ -190,6 +355,9 @@
+ 		return dev_err_probe(dev, ret,
+ 				     "charger control register unreadable\n");
+ 
++	/* Preserve an already-disabled boot state as a manual inhibit. */
++	chg->inhibit_manual = !(ctrl & MP2650_CHG_EN);
++
+ 	dev_info(dev, "reg 0x%02x=0x%02x charging=%s\n",
+ 		 MP2650_REG_CHG_CTRL, ctrl,
+ 		 (ctrl & MP2650_CHG_EN) ? "enabled" : "disabled");
+@@ -200,6 +368,20 @@
+ 	if (IS_ERR(chg->psy))
+ 		return dev_err_probe(dev, PTR_ERR(chg->psy),
+ 				     "failed to register power supply\n");
++
++	cdev = devm_thermal_of_cooling_device_register(dev, 0, "mp2650-charge",
++							chg,
++							&mp2650_cdev_ops);
++	if (IS_ERR(cdev)) {
++		dev_err(dev, "thermal cooling device unavailable: %ld; automatic inhibit off\n",
++			PTR_ERR(cdev));
++		return 0;
++	}
++
++	tz = devm_thermal_of_zone_register(dev, 0, chg, &mp2650_tz_ops);
++	if (IS_ERR(tz))
++		dev_err(dev, "battery thermal zone unavailable: %ld; battery policy off\n",
++			PTR_ERR(tz));
+ 	return 0;
+ }
+ 

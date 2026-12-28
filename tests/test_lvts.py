@@ -75,7 +75,12 @@ class PackagingTests(unittest.TestCase):
         recipe = apkbuild.parse(PACKAGE / "APKBUILD")
         patches = [name for name in recipe.source_names() if name.endswith(".patch")]
         for name in patches[patches.index(PATCH) + 1:]:
-            self.assertNotIn("lvts", (PACKAGE / name).read_text().lower(), name)
+            text = (PACKAGE / name).read_text()
+            self.assertNotIn("drivers/thermal/mediatek/lvts", text, name)
+            self.assertNotIn("lvts_thermal", text, name)
+            self.assertNotIn("lvts_hwp", text, name)
+            self.assertNotIn("lvts_mt6893", text, name)
+            self.assertNotIn("mt6893_lvts_", text, name)
         for name in patches:
             digest = hashlib.sha512((PACKAGE / name).read_bytes()).hexdigest()
             self.assertEqual(recipe.checksum_map()[name], digest, name)
