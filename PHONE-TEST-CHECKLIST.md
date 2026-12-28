@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** **The phone now runs R11: step 9a to 9c were run on 2026-12-28 and passed; the heat trial (9d/9e) was not run.** Plan and remaining open points: step 9 and [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md).
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** **The phone now runs R11: step 9a to 9e were run on 2026-12-28 and passed.** Plan and remaining open points: step 9 and [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md).
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -696,9 +696,9 @@ cat "$G/status" "$G/current_now"
    fastboot reboot recovery
    ```
 
-## 9. R11: INSTALLED AND FLASHED ON 2026-12-28
+## 9. R11: INSTALLED, FLASHED AND HEAT-TESTED ON 2026-12-28
 
-**Installed, flashed and booted on 2026-12-28.** Read-only checks (9a to 9c) passed; the heat trial (9d/9e) was not run. Before that, nothing in R11 had run on the phone. R11 is the kernel package `linux-oneplus-denniz-7.3.3-r12` plus a new recovery image. `oneplus-denniz-mobile` stays `0.1-r3` and is not in the upgrade bundle. R11 keeps R9 display fixes and touch `clock-div = <1>`, R10 CPU idle cooling and limiting-only MP2650 control, and adds the Phase 3F automatic over-temperature charge stop: `mp2650-charge` cooling device (`0`/`1` only clears/restores `CHG_EN` in `0x08`), `battery-thermal` zone via the `bq28z610-0` gauge (fail-safe `45 C`), and a `55 C`/`5 C` passive trip on all 17 LVTS zones mapped to `mp2650-charge`; the battery zone trips at `40 C`/`3 C`. The existing `75/95/115 C` trips, `117 C` LVTS reset and other registers are unchanged.
+**Installed, flashed, booted and heat-tested on 2026-12-28.** Read-only checks (9a to 9c) and the supervised heat trial (9d/9e) passed. Before that day, nothing in R11 had run on the phone. R11 is the kernel package `linux-oneplus-denniz-7.3.3-r12` plus a new recovery image. `oneplus-denniz-mobile` stays `0.1-r3` and is not in the upgrade bundle. R11 keeps R9 display fixes and touch `clock-div = <1>`, R10 CPU idle cooling and limiting-only MP2650 control, and adds the Phase 3F automatic over-temperature charge stop: `mp2650-charge` cooling device (`0`/`1` only clears/restores `CHG_EN` in `0x08`), `battery-thermal` zone via the `bq28z610-0` gauge (fail-safe `45 C`), and a `55 C`/`5 C` passive trip on all 17 LVTS zones mapped to `mp2650-charge`; the battery zone trips at `40 C`/`3 C`. The existing `75/95/115 C` trips, `117 C` LVTS reset and other registers are unchanged.
 
 | R11 host artifact | Value |
 | --- | --- |
@@ -817,7 +817,7 @@ dmesg | grep -iE 'mp2650|battery-thermal'
 - **Stop before any write** on a missing zone or cooling device, wrong trip/value, bus error, or temperature over 60 °C SoC / 42 °C battery.
 - **Stop when:** a fastboot error, second device, other product or size, no SSH after 3 minutes, a wrong or dark picture, fewer than 8 `idle-cpu*` devices, missing `mp2650-charge`, fewer than 7 controllers, or any warning. Then 9g.
 
-### Result, 2026-12-28 (9a to 9c only)
+### Result, 2026-12-28
 
 | Check | Result |
 | --- | --- |
@@ -829,11 +829,13 @@ dmesg | grep -iE 'mp2650|battery-thermal'
 | 9c display and touch | `denniz-lkfb: right half FIFO levels copied from the left half`; `card0-DSI-1` present; touch on, 7 controllers armed, `edt_ft5x06` loaded; shell `inactive, at boot: disabled`, renderer `software` |
 | 9c thermal | 18 zones: `battery-thermal` `trip_point_0_temp=40000`, hyst `3000`, `cdev0 -> cooling_device0` at trip 0; 17 LVTS zones keep old trips plus `55000` (hyst `5000`) mapped to `cooling_device0` (trip 1 or 3). `cooling_device0 type=mp2650-charge max=1 cur=0`; `idle-cpu0..7 max=100 cur=0` |
 | 9c charging | `charge_behaviour` `[auto] inhibit-charge`; `0x08` `0x16`; dmesg `mp2650-charger 6-005c: reg 0x08=0x16 charging=enabled`; gauge began `Charging` at `66`–`72 mA`, later at 100% capacity `Discharging` `-13 mA` with `0x08=0x16` and `cur_state=0` still. No mp2650, battery-thermal, I2C or bus error |
-| 9d/9e heat trial | **Not run.** No owner answer was available at the phone, and the test needs an owner-approved supervised start. |
-| Manual `auto` refusal while inhibited | Not tested: refused only while `mp2650-charge` state is 1, which the heat trial would create. No artificial `cur_state` write was made |
-| Final state | R11, Phosh inactive (shell at boot disabled), renderer software, touch on, `cur_state=0`, `charge_behaviour=auto`, `0x08=0x16`, battery 100% `Discharging -13 mA`, temps: SoC max 39.7 °C (`cpu-l0-thermal`), battery 30.9 °C |
+| 9d inhibit (21:39:42Z) | 8 busy loops from SoC 39.8 °C / battery 31.5 °C. At the `55000` trip `mp2650-charge/cur_state=1` was polled at SoC 54.627 °C (`cpu-l0-thermal`), battery 31.2 °C; capture at 54.734 °C: `charge_behaviour=auto [inhibit-charge]`, `0x08=0x06`, gauge `Discharging`, `-169 mA`, 8.493 V, capacity 100%, `cur_state=1` |
+| Manual `auto` refusal while inhibited | `echo auto > charge_behaviour` returned `Resource busy` (rc 1). `cur_state` stayed `1`, `charge_behaviour` stayed `auto [inhibit-charge]`, `0x08` stayed `0x06`, gauge stayed `Discharging -169 mA`. dmesg: `mp2650-charger 6-005c: charge release refused: thermal inhibit active` |
+| 9e resume (21:39:43–21:39:48Z) | Load stopped; `cur_state` returned to `0` at 48.634 °C (below the 50 °C release). Resume capture at SoC 42.198 °C, battery 31.2 °C: `cur_state=0`, `charge_behaviour=[auto]`, `0x08=0x16`; gauge `Charging` `+59 mA`, then `+65/+66/+64 mA` over 15 s |
+| Session limits | Peak SoC 54.734 °C (run 1 also tripped at 54.764 °C), battery 31.7 °C max, far below 60 °C SoC / 42 °C battery. No kernel warning, I2C/read-back error, unexpected reset or SSH loss. The first heat run stopped the load at the trip and released during capture; the second kept half the load briefly to read the inhibited state, then stopped all loops |
+| Final state | R11 `Mon Dec 28 18:52:57 UTC 2026`, Phosh inactive (shell at boot disabled), renderer software, touch on, 7 controllers, `cur_state=0`, `charge_behaviour=[auto]`, `0x08=0x16`, gauge `Charging +60 mA`, battery 100%, temps: SoC max 41.2 °C (`cpu-l0-thermal`), battery 31.7 °C. USB stayed connected |
 
-Remaining unproven for R11: everything in 9d/9e (thermal binding action, trip/hysteresis, charge inhibit and resume, `-EBUSY` refusal, battery 40 °C trip, fail-safe, retry work), and the R11-to-R10 rollback on the phone.
+Remaining unproven for R11: the battery `40 °C` trip (battery stayed at 30.5–31.7 °C), the `45 °C` fail-safe, the 5 s write-retry path, and the R11-to-R10 rollback on the phone.
 
 ### 9d. Heat to the 55 °C SoC trip, observe inhibit
 
