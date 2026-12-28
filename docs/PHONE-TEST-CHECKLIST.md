@@ -926,6 +926,22 @@ After the session, leave the phone below the limits with `mp2650-charge/cur_stat
 
 `denniz-ui.service` sets `TimeoutStopSec=3`, and `phoc` handles the first SIGTERM by ending the session (`Ending session via SIGTERM`; `Received 2nd SIGTERM, quitting.`). In the earlier session logs (17:16:52–55 and 17:22:38–42) the user session took about 3 s to stop Phosh, exceeding the timeout, so systemd killed `phoc` with SIGKILL and the unit ended `failed` with result `timeout`. This does not block normal shutdown or reboot: systemd kills the shell after 3 s and continues; SSH, console and the rest of the system are unaffected. Not changed here; a longer `TimeoutStopSec` would trade against the guard's need to stop the shell quickly on heat.
 
+## 11. R11 Phosh lag: switched to the GPU renderer on 2026-12-28
+
+**Owner OK to use the GPU. Change made on the phone: `RENDERER=gpu` in `/etc/denniz/mobile.conf`; no package, flash or reboot.** `denniz-ui stop` then `denniz-ui start` restarted Phosh on the GPU at 23:50:29 EET. Reversible with `sudo denniz-ui renderer software` and a restart.
+
+| Step | Result |
+| --- | --- |
+| Diagnosis before the change (read only) | Phosh and its apps ran with `WLR_RENDERER=pixman`, `GSK_RENDERER=cairo`, `LIBGL_ALWAYS_SOFTWARE=1` (phoc and Firefox environments); Firefox had several content processes on the same software flags. Load average 0.53–0.58, `top` 92% idle at idle, 5.4 GB of 7 GB RAM free, zram swap 0 used, 18 zones at 39–42 °C SoC and 31.4–31.6 °C battery, no CPU frequency control exposed and no throttling. Journal: one `libinput` event processing lag of 23 ms; no swap, memory, kernel or thermal error. Software drawing (pixman + llvmpipe/cairo, including Firefox) is the cause; not heat, memory, swap or background load |
+| Change | `sudo denniz-ui renderer gpu`; `sudo denniz-ui stop` (phoc again needed SIGKILL, unit `failed` with `timeout`), then `sudo denniz-ui start` |
+| Renderer proof | Journal `denniz-ui[15682]: renderer gpu on /dev/dri/card0`; phoc environment `WLR_RENDERER=gles2`, `GSK_RENDERER=gl`; `/proc/interrupts` `panfrost-job` rose 0 → 431 → 655 → 835 → 877 during the session; `denniz_lkfb` frames 7036 → 7595, skipped 0 |
+| Picture and errors | Screenshot over the user bus (1080×1680 PNG, deleted): Phosh passcode keypad, Wi-Fi/Bluetooth and battery icons whole, no white lines, flicker or distortion visible. No Panfrost, IOMMU, DRM or simpledrm error or fault; the usual `Stacked surface phosh top-panel...` line and the 3 s configure timeout at start remain |
+| Temperatures | SoC max 41.1 °C (`cpu-l3-thermal`), battery 31.4–31.5 °C; guard and 7 LVTS controllers armed |
+| Owner answer | **Not received:** the question "is the lag gone?" was sent, the coordinator stopped without answering. GPU kept because the owner had approved the switch, R9 already showed the GPU faster and free of white lines, and the setting is reversible |
+| Final state | Phosh active and enabled at boot, renderer `gpu`, touch on, 7 controllers armed, 18 zones, USB/SSH up |
+
+No empty-frame count was taken: the documented `rdma1.py count` method writes the right-pipe running-empty clear bit through `/dev/mem`, so it is not read only. Empty frames remain unproven with the GPU on R11; the R9 result (0 of 6754) is the only GPU count.
+
 ## Known gaps
 
 - **The login name is not in the repo.**

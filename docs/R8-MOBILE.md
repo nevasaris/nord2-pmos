@@ -308,3 +308,7 @@ Copy `/run/user/<uid>/*.png` to the PC, then delete them on the phone. Everythin
    ```
 
 If R8 does not start at all, do step 2 first, then step 1 over SSH. Leave touch off on R7.
+
+## R11 lag: software renderer switched to GPU (2026-12-28)
+
+The owner reported lag in Phosh on R11 with software drawing. Read-only checks found the shell and Firefox on `WLR_RENDERER=pixman`, `GSK_RENDERER=cairo`, `LIBGL_ALWAYS_SOFTWARE=1`, with load about 0.5, 5.4 GB RAM free, no swap use, no throttling and temperatures 39–42 °C SoC. **Cause: software rendering.** With the owner's OK, `denniz-ui renderer gpu` was set and Phosh restarted; phoc ran with `WLR_RENDERER=gles2`, `GSK_RENDERER=gl`, the `panfrost-job` interrupt counter rose 0 → 877, `denniz_lkfb` skipped 0, and a screenshot showed a clean passcode keypad with no white lines. SoC max 41.1 °C, battery 31.5 °C. The shell stays enabled at boot and touch works. **The owner did not answer whether the lag is gone**; the GPU setting is kept and can be reverted with `sudo denniz-ui renderer software`. Details: [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 11.
