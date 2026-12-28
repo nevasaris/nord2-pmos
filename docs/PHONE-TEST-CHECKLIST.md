@@ -942,6 +942,157 @@ After the session, leave the phone below the limits with `mp2650-charge/cur_stat
 
 No empty-frame count was taken: the documented `rdma1.py count` method writes the right-pipe running-empty clear bit through `/dev/mem`, so it is not read only. Empty frames remain unproven with the GPU on R11; the R9 result (0 of 6754) is the only GPU count.
 
+## 12. R12: audio first step built and QEMU-tested (phone not touched)
+
+R12 is the kernel package `linux-oneplus-denniz-7.3.3-r13` only; `oneplus-denniz-mobile` stays `0.1-r3`. It removes the borrowed chopin audio nodes and the copied `camera_main_two@37` on i2c8 (the real TFA9874 left amplifier is at 0x37), adds the empty `audio-codec` child under `mt6359-pmic`, and enables `CONFIG_SND_SOC_MT6359=m`. No sound card, amplifier or i2c8 node is enabled. The phone was not touched; all checks below are offline or QEMU.
+
+| R12 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, commit `REWRITTEN-COMMIT`, clean, `make image` |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r12/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; use 12b) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r12/upgrade-from-r11` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `linux-oneplus-denniz-7.3.3-r13.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback kernel `7.3.3-r12.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback `oneplus-denniz-mobile-0.1-r3.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Signing key | same as R8–R11: `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
+| Kernel `Image` inside, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| **Way back:** what `recovery` holds before 12c | the R11 phone image `LOCAL-ARTIFACT-DIGEST` (saved as `r11-boot.img` in the section 9 session directory) |
+
+Checked on build-host.example.invalid/PC, 2026-12-28:
+
+| Check | Result |
+| --- | --- |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | Pass |
+| `make test` | 146 run, 138 pass, 8 skipped for missing kernel files |
+| Built kernel and DT | `check/check.py` 63/63 pass (`~/nord2-work/denniz-pipeline-r12/check/check.log`): `clock-div = 1`; R9 display connector/FIFO strings; 8 `thermal-idle` maps `0 75` and `75 100`; 18 zones with `battery-thermal` 40000/3000 and 17 LVTS `trip-charge` 55000/5000 mapped to `mp2650-charge`; `charger@5c` = `mps,mp2650` under `i2c11`; charge policy symbols and messages |
+| Audio checks | `check/check_audio.py` 26/26 pass (`~/nord2-work/denniz-pipeline-r12/check/audio-check.log`): no `sound`, root `accdet`, `speaker_amp`, `cs35l41`, `et7480`, `camera_main_two@37`, TFA or chopin card nodes; `audio-codec` under `mt6359-pmic`; i2c8 disabled; `CONFIG_SND_SOC_MT6359=m`, chopin/CS35L41/TFA/ACCDET off; `snd-soc-mt6359.ko` in the APK signed with the phone-trusted key |
+| QEMU: R11, upgrade, R12 boot, rollback, R11 boot | Pass. Exactly one package; `/boot/boot.img` went `a8fb0ff5…` → `e8507d5c…` → `a8fb0ff5…`; upgraded image passes `verify-recovery-image.py`, same partition UUIDs; touch driver module unchanged `db23180b…`. QEMU log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r12/vm-upgrade-r11r12/upgrade-test.log` |
+
+### 12a. Install the package
+
+**OWNER OK.** Phone part `[unverified]`. Stop limits as in section 9: **60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel warning, any I2C error, unexpected reset, swelling/smell/hissing**. Phone cool, out of its case, attended. Pre-state on the phone: R11 `7.3.3-r12`, mobile `0.1-r3`, `/boot/boot.img` `f0bf037a…`, renderer `gpu`, touch on.
+
+```sh
+# on the PC
+export PHONE='<login>@172.16.42.1'
+S=$(mktemp -d "$HOME/denniz-r12-session.example"); cd "$S"
+rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r12/upgrade-from-r11/ r12/
+sha256sum r12/SHA256SUMS; (cd r12 && sha256sum -c SHA256SUMS)
+cp ~/nord2-work/denniz-r11-session.*/r11-boot.img . && sha256sum r11-boot.img
+chmod -R u+w r12
+tar -C r12 -cf - . | ssh "$PHONE" 'mkdir /tmp/nord2-example-10 && tar -C /tmp/nord2-example-10 -xf -'
+# on the phone, as root (sudo -s)
+test ! -e /root/nord2-example-10 && cp -r /tmp/nord2-example-10 /root/nord2-example-10
+cd /root/nord2-example-10 && sha256sum -c SHA256SUMS
+cmp builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY OK
+sha256sum /boot/boot.img
+denniz-ui stop
+U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-10/upgrade linux-oneplus-denniz"
+$U -s | tail -5
+$U
+sync
+apk info -v 2>/dev/null | grep denniz
+sha256sum "$(modinfo -n edt_ft5x06)"
+install -m 644 /boot/boot.img /tmp/nord2-example-11.img
+```
+
+- **Expected:** `SHA256SUMS` `7afd6012…`, every file `OK`, `KEY OK`, `/boot/boot.img` `f0bf037a…` before upgrade, simulation lists exactly `(1/1) Upgrading linux-oneplus-denniz (7.3.3-r12 -> 7.3.3-r13)`. Afterwards `7.3.3-r13` and `0.1-r3`, touch driver `db23180b…`. Renderer stays `gpu`. Stop on a hash mismatch, missing `KEY OK`, other package count or any apk error; rollback 12d.
+
+### 12b. Check the boot image on the PC
+
+No restart between 12a and 12c.
+
+```sh
+# on the PC, in $S
+scp "$PHONE:/tmp/nord2-example-11.img" r12-boot.img
+ssh "$PHONE" sha256sum /tmp/nord2-example-11.img; sha256sum r12-boot.img
+python3 verify-recovery-image.py r12-boot.img
+ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
+ids r12-boot.img > new.ids; ids r11-boot.img > old.ids
+test -s new.ids && cmp new.ids old.ids && echo SAME
+unpack_bootimg --boot_img r12-boot.img --out unpacked >/dev/null
+gzip -dc unpacked/kernel | sha256sum
+```
+
+- **Expected:** equal phone/PC hashes, `PASS`, `SAME`, kernel `1732b5e8…` from the table; write down the new `r12-boot.img` hash. Stop if any of the four is missing; do 12d.
+
+### 12c. Flash `recovery`, then read-only boot, system and audio checks
+
+**OWNER OK, separately.** Enter fastboot and check the device with the first four commands of step 3, then:
+
+```sh
+fastboot getvar partition-size:recovery     # 8000000, with or without 0x
+fastboot flash recovery r12-boot.img
+fastboot reboot recovery
+```
+
+After SSH is back, wait a minute, then run **read-only** checks (no writes, no module loads, no mixer command):
+
+```sh
+# on the phone
+uname -r; uname -v
+apk info -v 2>/dev/null | grep denniz
+sudo dmesg | grep denniz-lkfb
+ls /sys/class/drm
+denniz-ui status
+systemctl is-enabled denniz-ui denniz-touch
+sudo journalctl -b -u denniz-ui --no-pager | grep -E 'renderer gpu|phoc' | tail -5
+cat /proc/interrupts | grep panfrost-job
+sudo dmesg | grep -iE 'ft3518 id|edt_ft5x06' | tail
+for z in /sys/class/thermal/thermal_zone*; do
+    printf '%s %s temp=' "$z" "$(cat "$z/type")"; cat "$z/temp"
+done
+for c in /sys/class/thermal/cooling_device*; do
+    printf '%s type=' "$c"; cat "$c/type"
+    printf 'max='; cat "$c/max_state"; printf 'cur='; cat "$c/cur_state"
+done
+P=/sys/class/power_supply/mp2650-charger
+G=/sys/class/power_supply/bq28z610-0
+cat "$P/charge_behaviour" "$G/status" "$G/current_now" "$G/voltage_now" "$G/temp"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+dmesg | grep -iE 'mp2650|battery-thermal'
+
+# read-only audio enumeration: /proc/asound, aplay -l, dmesg, sysfs only
+cat /proc/asound/cards
+cat /proc/asound/pcm
+aplay -l
+sudo dmesg | grep -iE 'snd|sound|audio|mt6359|mt6893-mt6359|afe'
+ls -l /sys/bus/platform/drivers/mt6359-sound 2>&1
+ls /sys/firmware/devicetree/base/sound 2>&1
+ls /sys/firmware/devicetree/base/pwrap@10026000/mt6359-pmic/audio-codec 2>&1
+cat /sys/firmware/devicetree/base/i2c8@11D04000/status 2>&1; echo
+```
+
+- **Expected boot/system:** `7.3.3-oneplus-denniz` with the new build time; packages `7.3.3-r13` and `0.1-r3`; `denniz-lkfb: right half FIFO levels copied from the left half`; `card0-DSI-1`; touch on, 7 controllers armed (`denniz-ui status`); shell active, at boot enabled, renderer `gpu`; journal shows `renderer gpu on /dev/dri/card0` and `WLR_RENDERER=gles2`; `panfrost-job` counter rises. Temps stay below **60 °C SoC / 42 °C battery**.
+- **Expected charge/thermal:** 18 zones (`battery-thermal` trip `40000` / hyst `3000`, 17 LVTS with `55000`/`5000` trip-charge mapped to `mp2650-charge`); 8 `idle-cpu*` cooling devices and `mp2650-charge` max 1 cur 0; `charge_behaviour` `[auto] inhibit-charge`; `0x08` reads `0x16`; no mp2650 or battery-thermal error.
+- **Expected audio:** `/proc/asound/cards` reports **no soundcards** (correct: no machine card yet); `/proc/asound/pcm` has no entries; `aplay -l` says no soundcards found; dmesg has no MT6359/codec, ALSA or I2C probe error; DT `sound` is **absent**, `pwrap@10026000/mt6359-pmic/audio-codec` **exists**, and i2c8 reads `disabled`. `/sys/bus/platform/drivers/mt6359-sound` may be absent because the module is not autoloaded and this pass allows no module load; do not `modprobe` and do not force a card. No mixer changes.
+- **Stop when:** a fastboot error, wrong/lost boot, no SSH after 3 minutes, a kernel warning/oops, any I2C/sound/MT6359 error in dmesg, a card that appears without a machine driver, temperature over the limits, missing touch, Phosh not active/enabled, renderer not `gpu`, missing cooling/policy nodes or wrong `0x08`. Then 12d.
+
+### 12d. Back to R11
+
+**OWNER OK.** Package part `[QEMU]`, flash `[unverified]`. If R12 does not start, flash the R11 recovery image first; the rootfs modules are replaced by this package rollback once SSH returns.
+
+1. On the phone, as root:
+   ```sh
+   denniz-ui stop
+   cp /etc/apk/world /root/nord2-example-31
+   echo y | apk add --repositories-file /dev/null -X /root/nord2-example-10/rollback linux-oneplus-denniz=7.3.3-r12 oneplus-denniz-mobile=0.1-r3
+   cp /root/nord2-example-31 /etc/apk/world
+   sync; sha256sum /boot/boot.img       # expected f0bf037aeec…, the R11 phone image
+   ```
+   Rollback package hashes: `linux-oneplus-denniz-7.3.3-r12.apk` `14e21d82…`, `oneplus-denniz-mobile-0.1-r3.apk` `41df8e4b…`.
+2. Enter fastboot and check the device as in step 3; without SSH use the power button and boot menu. On the PC, in `$S`:
+   ```sh
+   sha256sum r11-boot.img               # LOCAL-ARTIFACT-DIGEST
+   fastboot flash recovery r11-boot.img
+   fastboot reboot recovery
+   ```
+
 ## Known gaps
 
 - **The login name is not in the repo.**
