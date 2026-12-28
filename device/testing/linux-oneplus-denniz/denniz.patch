@@ -12,18 +12,19 @@ index 819767dedc05d169367f97d53912b0321c257a48..f1ac26377cd3ae8563c01b025a61b5ad
  #
 diff --git a/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
 new file mode 100644
-index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09bbfd78fe0
+index 0000000000000000000000000000000000000000..e44d3480994a87f46d65880a4a10ad1b9d67c6ff
 --- /dev/null
 +++ b/arch/arm64/boot/dts/mediatek/mt6893-lvts.dtsi
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,542 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * MT6893 LVTS thermal sensors. The block is the MT8192 one (same controller
 + * offsets and sensor count per controller, same eFuse calibration layout at
 + * 0x11c10000 + 0x1c0, same GIC SPIs 169/170, per the vendor 4.19 driver
 + * drivers/misc/mediatek/thermal/mt6893/src/mtk_lvts_tc.c), so the mainline
-+ * mt8192 LVTS data is reused. CPU zones throttle through the MCUPM cpufreq
-+ * driver (passive trip at 75 C, 100 ms passive polling); every zone keeps a 'hot' trip at 115 C.
++ * mt8192 LVTS data is reused. CPU zones always have mainline idle-injection
++ * cooling (passive trip at 75 C, 100 ms passive polling), and retain MCUPM CPUFreq maps for later;
++ * every zone keeps a 'hot' trip at 115 C.
 + * The MT6893 compatibles add the vendor hardware thermal reset (TOPRGU, 117 C like the vendor
 + * TZCPU trip 0) and filtered mode on the AP domain. No GPU cooling yet: changing the MFGPLL
 + * rate while the GPU runs from it hung the boot (the vendor first moves mfg_sel to a sub clock).
@@ -96,12 +97,14 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +				map0 {
 +					trip = <&cpu_b0_alert>;
 +					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
-+							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu4_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_b0_hot>;
 +					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
-+							 <&cpu7 6 THERMAL_NO_LIMIT>;
++							 <&cpu7 6 THERMAL_NO_LIMIT>,
++							 <&cpu4_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -132,12 +135,14 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +				map0 {
 +					trip = <&cpu_b1_alert>;
 +					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
-+							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu5_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_b1_hot>;
 +					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
-+							 <&cpu7 6 THERMAL_NO_LIMIT>;
++							 <&cpu7 6 THERMAL_NO_LIMIT>,
++							 <&cpu5_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -168,12 +173,14 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +				map0 {
 +					trip = <&cpu_b2_alert>;
 +					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
-+							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu6_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_b2_hot>;
 +					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
-+							 <&cpu7 6 THERMAL_NO_LIMIT>;
++							 <&cpu7 6 THERMAL_NO_LIMIT>,
++							 <&cpu6_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -204,12 +211,14 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +				map0 {
 +					trip = <&cpu_b3_alert>;
 +					cooling-device = <&cpu4 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
-+							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++							 <&cpu7 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu7_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_b3_hot>;
 +					cooling-device = <&cpu4 6 THERMAL_NO_LIMIT>,
-+							 <&cpu7 6 THERMAL_NO_LIMIT>;
++							 <&cpu7 6 THERMAL_NO_LIMIT>,
++							 <&cpu7_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -239,11 +248,13 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +			cooling-maps {
 +				map0 {
 +					trip = <&cpu_l0_alert>;
-+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu0_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_l0_hot>;
-+					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
++							 <&cpu0_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -273,11 +284,13 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +			cooling-maps {
 +				map0 {
 +					trip = <&cpu_l1_alert>;
-+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu1_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_l1_hot>;
-+					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
++							 <&cpu1_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -307,11 +320,13 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +			cooling-maps {
 +				map0 {
 +					trip = <&cpu_l2_alert>;
-+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu2_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_l2_hot>;
-+					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
++							 <&cpu2_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -341,11 +356,13 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +			cooling-maps {
 +				map0 {
 +					trip = <&cpu_l3_alert>;
-+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++							 <&cpu3_thermal_idle 0 75>;
 +				};
 +				map1 {
 +					trip = <&cpu_l3_hot>;
-+					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>;
++					cooling-device = <&cpu0 6 THERMAL_NO_LIMIT>,
++							 <&cpu3_thermal_idle 75 100>;
 +				};
 +			};
 +		};
@@ -471,34 +488,74 @@ index 0000000000000000000000000000000000000000..b69db302ecdd2d15872908c3843ba09b
 +
 +&cpu0 {
 +	#cooling-cells = <2>;
++	cpu0_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 +&cpu1 {
 +	#cooling-cells = <2>;
++	cpu1_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 +&cpu2 {
 +	#cooling-cells = <2>;
++	cpu2_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 +&cpu3 {
 +	#cooling-cells = <2>;
++	cpu3_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 +&cpu4 {
 +	#cooling-cells = <2>;
++	cpu4_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 +&cpu5 {
 +	#cooling-cells = <2>;
++	cpu5_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 +&cpu6 {
 +	#cooling-cells = <2>;
++	cpu6_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 +&cpu7 {
 +	#cooling-cells = <2>;
++	cpu7_thermal_idle: thermal-idle {
++		#cooling-cells = <2>;
++		duration-us = <10000>;
++		exit-latency-us = <500>;
++	};
 +};
 +
 diff --git a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
@@ -4424,10 +4481,10 @@ index 52bb4ecbda807991f1c39aca87486271e4e1bebf..08133a30722e13e546428f02c9c83eda
  			};
 diff --git a/arch/arm64/configs/denniz_defconfig b/arch/arm64/configs/denniz_defconfig
 new file mode 100644
-index 0000000000000000000000000000000000000000..4e708a2d753bde6bfffc3407db4bb6daee972cb4
+index 0000000000000000000000000000000000000000..0bbefeef581e1c5adb696042507a3de3280de452
 --- /dev/null
 +++ b/arch/arm64/configs/denniz_defconfig
-@@ -0,0 +1,2028 @@
+@@ -0,0 +1,2031 @@
 +CONFIG_SYSVIPC=y
 +CONFIG_POSIX_MQUEUE=y
 +CONFIG_AUDIT=y
@@ -5162,7 +5219,10 @@ index 0000000000000000000000000000000000000000..4e708a2d753bde6bfffc3407db4bb6da
 +CONFIG_SENSORS_INA3221=m
 +CONFIG_SENSORS_TMP102=m
 +CONFIG_THERMAL_GOV_POWER_ALLOCATOR=y
++CONFIG_POWERCAP=y
++CONFIG_IDLE_INJECT=y
 +CONFIG_CPU_THERMAL=y
++CONFIG_CPU_IDLE_THERMAL=y
 +CONFIG_DEVFREQ_THERMAL=y
 +CONFIG_THERMAL_EMULATION=y
 +CONFIG_IMX_SC_THERMAL=m

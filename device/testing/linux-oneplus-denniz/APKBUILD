@@ -3,7 +3,7 @@ maintainer=""
 _flavor="oneplus-denniz"
 pkgname=linux-$_flavor
 pkgver=7.3.3
-pkgrel=9
+pkgrel=10
 pkgdesc="MT6893 kernel for OnePlus Nord 2 5G"
 url="https://github.com/MT6891-Mainline/linux"
 arch="aarch64"
@@ -59,7 +59,7 @@ package() {
 
 sha512sums="
 55f7346d82c3962481e2ad749d4d152f1e355202741db7ff85646f3704e30b37d1608767d66ffd652b0b61fff6311208bc35e75acafbe083b3aeccecdf379b38  linux-denniz-b47fa6cd6f7cc99ef54b6b2712ff4c872eb72439.tar.gz
-71d8c92cd042677b38fe18d104123b12fff1fefd20b1d28c0252dfb2eab884e2276f3cb661bd5cb1a54e128ee859fb1afdc07a4c4471906d9777c5a3442a7f88  denniz.patch
+4507a523e79df9fc0a28013f540bc2a435d6321b1b95d0b6e1093a782124b7ff77c89f24b1bc04b968a5591e4e5efaa3debbf34720283f192bc6bcf5bf689139  denniz.patch
 a4f94c30c8c4fe69966ee42c1baef3b516684f9db5596b83f35bcf338fc8ed9a16818a3e5ae2fa27332806182929385f75f964a62ed348020513358ef8654a5c  denniz-volume-keys.patch
 bfbe5729fc3081a1494e975f72c5bdc6dfb26b468641afe48477a1770537d948acd08a99ba244e1f4523ba834d65e9e96eade9a90c4f0139df515f12dc228fa4  denniz-lvts-confirm.patch
 9ce7c184018c498864fbb8808ea71dc009ab5f66015dc25c5bd0257f43a39bdb1c8ffb0bd300992b3db3102bc7159740530eb78da71d53a70bee8b2907f3dcf5  denniz-touch.patch
