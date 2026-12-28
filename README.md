@@ -8,6 +8,10 @@ Target: unlocked DN2103 (`denniz`) on the tested OxygenOS 11 A.20 bootloader. Th
 - `device/testing/device-oneplus-denniz`: standard initramfs, kernel arguments, and Android v2 image generation. The LK-facing DT table and recovery DTBO are separate from the Denniz DT built into `Image.gz`. The two checksum-pinned donor files are intentionally not tracked. Version 0.2 also autoloads the fastboot handoff module (see [FASTBOOT-HANDOFF.md](FASTBOOT-HANDOFF.md)), sets `lvts_thermal hw_reset_mode=3` by default, and pulls in `systemd-logind`. No debug ramdisk or SSH keys are shipped.
 - `device/testing/firmware-oneplus-denniz-private`: **local only.** Wi-Fi/BT firmware plus this handset's Wi-Fi calibration and Bluetooth address, from its own vendor/nvdata backup. The blobs are gitignored and staged only on the build host; never publish the package.
 
+## Experimental mobile image (R6)
+
+[R6-MOBILE.md](R6-MOBILE.md) describes a separate image with touch, a mobile shell on the Mali-G77 and audio over Bluetooth or USB. It uses only the upper 70% of this handset's damaged panel. It has not run on the phone, and it has its own build directory and outputs.
+
 ## Build on `build-host.example.invalid`
 
 The local recipes are staged in `~/nord2-work/denniz-port/pmaports` on the build host, a separate checkout based on `9fdaf1a495`. The donor files come from the already-present `~/nord2-work/denniz-console/build/{stock.dtbtable,recovery.dtbo}`. Restage a donor only from those exact files; do not copy private backups or artifacts into the local repo.
