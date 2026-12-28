@@ -1,8 +1,8 @@
 # R8: R7 with the touch bus fixed, for the OnePlus Nord 2 5G (DN2103)
 
-**Status: installed and flashed on the phone on 2026-12-28. Touch works and loads at every boot.** The chip ID was right in all four starts. Phosh with software drawing was used by touch for about 3 minutes. The shell does not start at boot. **Do not leave the phone unattended:** nothing can cool this SoC, and Linux does not control charging.
+**Status: installed and flashed on the phone on 2026-12-28. Touch works and loads at every boot.** The chip ID was right in all four starts. Phosh was used by touch for about 3 minutes with software drawing and 5 minutes on the GPU. **The picture is wrong in both:** the status bar flickers and is partly missing. The GPU adds flicker elsewhere, white lines and distortion. The shell does not start at boot. **Do not leave the phone unattended:** nothing can cool this SoC, and Linux does not control charging.
 
-**The phone's renderer setting is back to `gpu`.** `denniz-ui start` would therefore draw with the GPU, which has not been tried on R8. For the tested way, run `sudo denniz-ui renderer software` first.
+**Warning: the renderer setting is `gpu`, so a plain `denniz-ui start` now uses the renderer with the most picture faults.** The off-screen GPU test has passed, so nothing stops it. Run `sudo denniz-ui renderer software` first. That keeps the status bar fault but not the others.
 
 [R7-MOBILE.md](R7-MOBILE.md) and [R6-MOBILE.md](R6-MOBILE.md) still describe everything not mentioned here, including how to restart this phone. **Do not use a plain `reboot`.**
 
@@ -64,9 +64,28 @@ The session reports call starts 2 and 3 "start 1" and "start 2". No interrupts c
 
 - **About 3 minutes** in start 4; the guard ran for 2 min 59 s.
 - **The owner confirmed by touch:** unlock, app list, opening an app, on-screen keyboard, scrolling and going home.
+- **Correction:** the owner first said everything worked. Later the same day they said the status bar had been wrong here too: it flickered and parts were not shown properly. So only the touch steps passed, not the picture.
 - Highest sampled values: SoC 43.956 °C, battery 29.1 °C. Limits are 60 °C and 42 °C.
 - No `malformed` lines in the kernel log or journal. Phosh's compositor reported three times that touch events were handled 22–25 ms late.
 - **The stop needed SIGKILL again.** The compositor `phoc` ignored the stop request for 3 s, so systemd killed it, and `denniz-ui.service` ended as `failed` with result `timeout`. SSH and touch kept working. The next `denniz-ui start` is written to clear that state; this was not tried in this session.
+
+### Phosh, drawn by the GPU
+
+Same start as the software session, 13:47:51 to 13:52:56.
+
+| | |
+| --- | --- |
+| GPU test before it | Passed once: `Mali-G77 MC9 (Panfrost)`, OpenGL ES 3.1, Mesa 26.3.3, 200 frames correct. It draws 256×256 off screen and never uses the display path |
+| Renderer | `renderer gpu on /dev/dri/card0`; the compositor ran with `WLR_RENDERER=gles2` |
+| Length | 5 min 5 s, ended by a timer set beforehand |
+| Highest sampled values | SoC 45.531 °C, battery 29.0 °C |
+| **Owner** | Touch fine, no freeze, faster than software. **Flicker, some white lines, distortion in some places; status bar flickers and is partly missing** |
+| Kernel log | No Panfrost, IOMMU or display error, no `malformed` line |
+| Compositor log | Once in each session: `Stacked surface phosh top-panel background and target phosh top-panel surface not in same layer`, and a 3 s configure timeout at the start |
+| Not logged | Buffer format, modifier, stride, damage, frames pushed or skipped |
+| Stop | SIGKILL again, unit `failed`. SSH and touch kept working. `denniz-ui start` had cleared the earlier `failed` state by itself |
+
+No screenshot or photo exists. The shell had already stopped when the owner reported the faults.
 
 ### Where the reports and raw logs disagree
 
@@ -76,6 +95,8 @@ The raw logs were used here.
 | --- | --- |
 | Drag in start 2 ended at X 648, in start 3 at X 546 | Last positions are X 630 and X 545 |
 | Two of six expected taps "did not appear" in start 3 | The owner made one tap on each lower side; nothing was missed |
+| GPU report puts `gpu-test.log` in its own directory | It is in the directory of the software session |
+| Software report: "everything worked" | Corrected by the owner: the status bar was wrong |
 | Lists `phosh-before.log` | That file does not exist. The state before the session is only in the report |
 
 These come from the reports alone, with no raw log: chip ID and idle interrupts in starts 2 and 3, no `malformed` kernel lines in starts 1 to 3, idle interrupts in start 4, the live `clock-div` reading, the renderer being set back to `gpu`, `/root/nord2-example-22` being absent, and SSH returning 29 s after the flash.
@@ -85,12 +106,147 @@ These come from the reports alone, with no raw log: chip ID and idle interrupts 
 1. **No CPU or GPU throttling.** Only the guard stops the shell at the limits.
 2. **No charging control** from Linux.
 3. **The rollback has not been run on the phone,** only in QEMU.
-4. **Long sessions.** 3 minutes is the longest on R8.
-5. **Phosh on the GPU with R8,** and on any version beyond 60 s.
+4. **Picture faults** with both renderers, see the next section.
+5. **Long sessions.** 5 minutes is the longest on R8.
 6. **Shell stop needs SIGKILL** and leaves the unit `failed`, with both renderers.
 7. **The bus speed on R8 was not measured.** Right IDs and clean touch fit a correct speed but do not prove it. The present timing tool accepts only R7.
 
 Also not tested: more than two fingers, a finger that stays in the lower part, and which rows near the damage still sense touch.
+
+## Picture faults: diagnosis from source and logs
+
+**No cause is proven.** Read offline on 2026-12-28: this repo's patches, the kernel tree they apply to, and the release sources of Phosh and phoc 0.59.0, wlroots 0.20.2, gmobile 0.7.5 and Mesa 26.3.3. The Phosh, phoc, wlroots and gmobile versions are those of Alpine 3.25; [ASSUMPTION] the phone has the same.
+
+### How a picture reaches the panel
+
+1. **Compositor.** Software: pixman draws into a plain buffer of `simpledrm`. GPU: Panfrost draws into the same kind of buffer, linear only. In both, only changed areas are redrawn.
+2. **Copy.** `simpledrm` waits for the GPU, synchronises CPU caches (`denniz-usable-area.patch:68–84`), then copies the changed areas into the **one** framebuffer at `0x78810000`, at once (`drm_sysfb_modeset.c:363`).
+3. **Push.** The panel keeps its own picture and changes only when a frame is sent. `denniz-lkfb` triggers that from its own timer (`denniz.patch:8054–8069`). The display hardware, still set up by the bootloader, then reads the framebuffer for about 10 ms (`denniz.patch:8012`).
+
+**Copy and push do not know about each other.** The "vblank" programs wait for is a 30 Hz software timer (`denniz-usable-area.patch:106`, `:136`), not the panel. The push timer asks for 33 ms, which at this kernel's 250 Hz tick becomes at least 36 ms: 28 pushes per second at most. So a copy can land in the middle of a read, and the overlap drifts. This is certain from the code. Whether it is what the owner saw is not.
+
+### (a) Status bar, both renderers
+
+| Possible cause | For | Against | Confidence |
+| --- | --- | --- | --- |
+| **Parts missing: camera hole and round corners** | The bar is 64 rows high. The [LineageOS-based device tree](https://github.com/oneplus-denniz/android_device_oneplus_denniz) (`005d68d`) gives a cutout of X 0–158, rows 0–115, and a corner radius of 115 px. That covers the network icons on the left and clips the battery on the right. gmobile has no file for `oneplus,denniz`, so Phosh does not move them | Values are from Android, not measured here. **Does not explain flicker** | **Likely** |
+| Flicker: display push, bootloader state or the panel | Shared by both renderers. The bar is what is read first after each trigger. The panel is damaged | No flicker is noted for the text console, but it ran at 2 Hz and nobody looked for it | Possible |
+| Flicker: copy during a read | Shared by both renderers | Only shows where the picture changes. A bar that stays the same cannot tear | Possible |
+| Compositor puts the panel background over the bar | The "not in same layer" message names exactly this surface, in both sessions | Logged once per session. phoc sorts again after the second surface moves. The bar was right in QEMU with software drawing | Unlikely |
+| Something else writes to the top rows | A debug feature, `fb_mirror`, once overwrote this framebuffer every 2 s | Off by default (`denniz.patch:7942`). It would hit the whole screen | Unlikely |
+
+### (b) Flicker, white lines, distortion, GPU only
+
+| Possible cause | For | Against | Confidence |
+| --- | --- | --- | --- |
+| **Copy during a read (tearing)** | Certain to be possible, see above. The GPU draws more frames, so more collisions | Software drawing has it too. Mixes old and new picture only, so it does not explain white lines that are in neither | **Likely for flicker and distortion in motion**; weak for white lines |
+| GPU draws wrongly: compressed (AFBC) or tiled program windows, or skipped unchanged tiles (CRC) | Mesa's G77 support is our own patch. The GPU test covers none of these | No GPU fault logged | Possible |
+| Display starved of memory while the GPU works | No Linux driver reserves bandwidth for the display | Nothing measured; no underrun counter is read | Possible |
+| Stale CPU cache lines | The G77 is not cache coherent. Would give dashes 16 pixels wide, one row high | R6 patch cleans and drops the whole buffer after the GPU is done; the order looks right | Unlikely |
+| Partial redraw or buffer age | Both renderers redraw only changes | Same code for software drawing, where it was not reported | Unlikely |
+| Wrong stride, or compressed buffer sent to the display | Software uses 4320 bytes per row, the GPU should use 4352 | `simpledrm` uses the buffer's own stride and accepts linear only. An error would slant the whole picture | Very unlikely |
+| Scale 2 and rounding | | Whole number, no resampling. Same in software | Very unlikely |
+
+### What a fix would probably involve
+
+- **Missing parts:** a gmobile panel file for `oneplus,denniz` with cutout and corner radius. No kernel change.
+- **Tearing:** one driver for copy and push: wait until the display is idle, copy, then trigger once and report the frame as shown when it is done. Kernel change, so a flash.
+- **GPU drawing:** turn off the Mesa feature that run D points to, then fix it.
+- **Display starvation or panel:** needs display register readings first.
+
+## Supervised picture test (not run)
+
+**Owner OK needed. Under 10 minutes, no flash, no package change, no reboot.** All commands are `[unverified]` on this phone except `denniz-ui` and reading temperatures. Names and paths come from the sources above.
+
+**Stop** at 60 °C SoC, 42 °C battery, a lost SSH session, a frozen phone, smell or swelling: `sudo denniz-ui stop`, and unplug USB for heat, smell or swelling. The guard stays on in every run. Stop at 10 minutes even if runs are missing.
+
+Use an empty home screen, so that no private content is in the pictures. The owner films or photographs the top third, and says what they see with their own eyes: **a camera adds dark bands of its own.**
+
+### Setup
+
+```sh
+sudo denniz-ui status          # shell not active, below 38 C, 7 controllers armed
+sudo systemd-run --unit=picture-deadline --on-active=10min /usr/bin/denniz-ui stop
+P=/sys/module/denniz_lkfb/parameters
+sudo cat /sys/kernel/debug/logstore/fb_mirror     # expect N
+export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+shot() { busctl --user call org.gnome.Shell.Screenshot /org/gnome/Shell/Screenshot org.gnome.Shell.Screenshot Screenshot bbs false false "$XDG_RUNTIME_DIR/$1.png"; }
+whole() { busctl --user set-property mobi.phosh.Phoc.DebugControl /mobi/phosh/Phoc/DebugControl mobi.phosh.Phoc.DebugControl DamageWhole b "$1"; }
+```
+
+### A. Text console, no Phosh (1.5 min)
+
+```sh
+sudo chvt 1
+sudo sh -c 'printf "\033[2J\033[H" >/dev/tty1; for r in 1 2 3 4 5; do printf 1234567890123456789012345678901234567890123456789012345678901234567 >/dev/tty1; done'
+echo 30 | sudo tee $P/hz; grep . $P/frames $P/skipped; sleep 20; grep . $P/frames $P/skipped
+echo 0 | sudo tee $P/hz; sleep 10      # panel shows its own stored picture
+echo 2 | sudo tee $P/hz
+```
+
+Owner: photo of the top. Which digits are hidden in each of the five rows, left and right? Any flicker at 30, and at 0? Each character is 16×32 pixels.
+
+### B. Phosh, software (1.5 min)
+
+```sh
+sudo denniz-ui renderer software; sudo denniz-ui start     # owner unlocks, stays on the home screen
+shot soft                              # owner: photo at the same moment
+sudo pkill -STOP -x phoc; sleep 15; sudo pkill -CONT -x phoc     # hands off the screen
+sudo denniz-ui stop
+```
+
+While `phoc` is paused, Linux draws nothing but frames are still pushed.
+
+### C. Phosh, GPU (3 min)
+
+```sh
+sudo denniz-ui renderer gpu; sudo denniz-ui start          # owner unlocks, scrolls the app list for 20 s
+shot gpu                               # home screen, with a photo
+sudo pkill -STOP -x phoc; sleep 15; sudo pkill -CONT -x phoc
+whole true; sleep 20                   # full redraw. First 10 s hands off, then scroll
+shot gpu-whole; whole false
+sudo denniz-ui stop
+```
+
+### D. GPU with special buffer layouts off (1.5 min)
+
+```sh
+sudo mkdir -p /run/systemd/system/denniz-ui.service.d
+printf '[Service]\nEnvironment=PAN_MESA_DEBUG=linear,noafbc,nocrc\n' | sudo tee /run/systemd/system/denniz-ui.service.d/90-test.conf
+sudo systemctl daemon-reload; sudo denniz-ui start
+sudo cat /proc/$(pgrep -x phoc)/environ | tr '\0' '\n' | grep PAN_      # must print the setting
+shot gpu-plain                         # same scrolling and photo as in C
+sudo denniz-ui stop
+```
+
+### Reading the result
+
+| Cause | What it should look like |
+| --- | --- |
+| Camera hole, corners | A: up to 10 digits hidden at the left in rows 1 to 4, a few at the right edge in row 1, the same at every rate. B and C: screenshot has the icons, photo does not |
+| Display push or bootloader state | Flicker in A at 30, gone at 0. Goes on while `phoc` is paused |
+| Panel itself | Flicker in A even at 0 |
+| Copy during a read | Only where the picture moves. Gone while paused, screenshot clean. **Full redraw of a still screen shows nothing**, because old and new are the same |
+| Display starved of memory | Still screen is clean while paused but flickers with full redraw on the GPU. Screenshot clean |
+| GPU draws wrongly | Faults are in the screenshot too, and gone or changed in D |
+| Partial redraw, buffer age | Faults stay while paused and vanish with full redraw |
+| Stale cache lines | Short dashes that stay while paused, but are not in the screenshot |
+| Compositor layers | Bar is wrong in the screenshot as well, in B and C |
+
+More than one can be true. The screenshot shows what the compositor drew, not what `simpledrm` copied. If the still screen flickers with full redraw and the screenshot is clean, D decides between the GPU and the display.
+
+### Undo
+
+```sh
+sudo rm -r /run/systemd/system/denniz-ui.service.d; sudo systemctl daemon-reload
+systemctl --user unset-environment PAN_MESA_DEBUG
+sudo systemctl stop picture-deadline.timer
+echo 2 | sudo tee $P/hz
+sudo denniz-ui renderer software       # safer. "gpu" is what was set before
+sudo denniz-ui status
+```
+
+Copy `/run/user/<uid>/*.png` to the PC, then delete them on the phone. Everything except the renderer setting is also gone after a restart.
 
 ## Back to R7 (not run on the phone)
 
