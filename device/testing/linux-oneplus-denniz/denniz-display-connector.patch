@@ -1,0 +1,14 @@
+diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
+--- a/drivers/gpu/drm/sysfb/simpledrm.c
++++ b/drivers/gpu/drm/sysfb/simpledrm.c
+@@ -928,8 +928,9 @@
+ 	/* Connector */
+ 
+ 	connector = &sdev->connector;
++	/* denniz: the panel is DSI. Phosh avoids round corners and the camera hole on internal displays only. */
+ 	ret = drm_connector_init(dev, connector, &simpledrm_connector_funcs,
+-				 DRM_MODE_CONNECTOR_Unknown);
++				 DRM_MODE_CONNECTOR_DSI);
+ 	if (ret)
+ 		return ERR_PTR(ret);
+ 	drm_connector_helper_add(connector, &simpledrm_connector_helper_funcs);

@@ -140,6 +140,15 @@ Trial with the owner's OK: the 11 level registers were copied from left to right
 
 Tool, raw values and counts: `~/nord2-work/denniz-picture-session/trial` on the PC.
 
+## Status bar and the round corners (2026-12-28)
+
+**The Wi-Fi and battery icons are moved clear of the corners and the camera hole.** The owner looked at a trial and approved it.
+
+- **Description:** `oneplus-denniz-panel.json`, corner radius 115 px, hole X 0-158 and rows 0-115, from the Android device tree. The digits hidden in the console test agree with it. gmobile 0.7.5 finds it by the name `oneplus,denniz` through `G_RESOURCE_OVERLAYS`.
+- **Why the file alone does nothing:** Phosh 0.59 moves icons on an internal display only, and `simpledrm` called itself "Unknown". `denniz-display-connector.patch` (kernel r9) calls it DSI, which the panel is. The output is then named `DSI-1`; `denniz-ui-session` reads the name from the kernel, so it works with both.
+- **Result in the trial screenshot:** first icon at X 166, last at X 1025.
+- The trial used a preloaded library instead of the kernel change. **Kernel r9 and `oneplus-denniz-mobile` r3 have not been built as packages, installed or booted.** Before installing: build, `make verify`, one QEMU boot and the upgrade in QEMU.
+
 ## Picture faults: diagnosis from source and logs
 
 **Written before the cause above was found.**

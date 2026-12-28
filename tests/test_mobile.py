@@ -160,7 +160,8 @@ class RecipeTests(unittest.TestCase):
         patches = [s.name for s in recipe.sources if s.name.endswith(".patch")]
         self.assertEqual(patches, ["denniz.patch", "denniz-volume-keys.patch", "denniz-lvts-confirm.patch",
                                    "denniz-touch.patch", "denniz-usable-area.patch", "denniz-ft3518-packets.patch",
-                                   "denniz-ft3518-identify.patch", "denniz-display-fifo.patch"])
+                                   "denniz-ft3518-identify.patch", "denniz-display-fifo.patch",
+                                   "denniz-display-connector.patch"])
 
     def test_touch_driver_is_blocked_by_default(self):
         text = (TESTING / "device-oneplus-denniz/modprobe.conf").read_text()
@@ -254,6 +255,29 @@ class ToolTests(unittest.TestCase):
         for path in MOBILE.glob("denniz-*"):
             if path.suffix in ("", ".sh"):
                 subprocess.run(["sh", "-n", path], check=True)
+
+    def test_session_names_the_output_and_the_panel(self):
+        run = self.tmp / "run"
+        driver = self.sys / "bus/platform/drivers/simple-framebuffer"
+        driver.mkdir(parents=True)
+        (self.sys / "class/drm/card0/device").mkdir(parents=True)
+        (self.sys / "class/drm/card0/device/driver").symlink_to(driver)
+        connector = self.sys / "class/drm/card0-DSI-1"
+        connector.mkdir()
+        script = self.tmp / "session"
+        script.write_text((MOBILE / "denniz-ui-session").read_text().replace("exec /usr/bin/phoc", "env; : phoc"))
+        for name in ("DSI-1", "Unknown-1"):  # kernel package r9, and older ones
+            connector = connector.rename(connector.with_name(f"card0-{name}"))
+            result = subprocess.run(["sh", script], capture_output=True, text=True, timeout=30, env=dict(
+                os.environ, DENNIZ_SYS=str(self.sys), DENNIZ_LIB=str(MOBILE / "denniz-lib.sh"),
+                DENNIZ_CONF=str(MOBILE / "mobile.conf"), XDG_RUNTIME_DIR=str(run)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f"[output:{name}]\nscale = 2\n", (run / "denniz/phoc.ini").read_text())
+        folder = re.search(r"^G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=(.*)$",
+                           result.stdout, re.M).group(1)
+        self.assertIn(f'"$pkgdir{folder}/oneplus,denniz.json"', (MOBILE / "APKBUILD").read_text())
+        panel = json.loads((MOBILE / "oneplus-denniz-panel.json").read_text())
+        self.assertEqual((panel["x-res"], panel["y-res"], panel["border-radius"]), (1080, 1680, 115))
 
     def test_guard_leaves_a_cool_phone_alone(self):
         result = self.run_tool("denniz-guard", DENNIZ_ONCE="1")
