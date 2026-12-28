@@ -31,7 +31,7 @@ TOUCH_PINS = "/pinctrl/denniz-touch-pins"
 XIAOMI = {f"{BUS}/{name}" for name in ("bq2597x-slave@66", "bq27z561@55", "xmusb350-charger@35")}
 ADDED = {f"{PMIC}/regulator", VTP, TOUCH, BUS_PINS, f"{BUS_PINS}/pins",
          TOUCH_PINS, f"{TOUCH_PINS}/irq", f"{TOUCH_PINS}/reset"}
-CHANGED = {(BUS, name) for name in ("status", "clock-frequency", "clocks", "pinctrl-names", "pinctrl-0")}
+CHANGED = {(BUS, name) for name in ("status", "clock-div", "clock-frequency", "clocks", "pinctrl-names", "pinctrl-0")}
 
 STUB = """/dts-v1/;
 / {
@@ -143,6 +143,7 @@ class TouchChecks:
         bus = self.new[BUS]
         self.assertEqual(bus["status"], b"okay\0")
         self.assertEqual(cells(bus["clock-frequency"]), (400000,))
+        self.assertEqual(cells(bus["clock-div"]), (1,))  # TOUCHSCREEN.md section 10
         wrap, gate, infra, dma = cells(bus["clocks"])
         self.assertEqual((gate, dma), (0, 73))
         self.assertEqual(infra, cells(self.base[BUS]["clocks"])[2])

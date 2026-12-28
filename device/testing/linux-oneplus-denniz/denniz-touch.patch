@@ -1,0 +1,80 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3641,3 +3641,77 @@
+ 		};
+ 	};
+ };
++
++/*
++ * Touchscreen: FocalTech FT3518 at 0x38 on i2c0, a chip of its own next to the
++ * display (OnePlus board file cust_oplus20817_touch.dtsi, projects 20817/20827/20831).
++ *
++ * The fixed phandles are deliberate. This tree has numeric references left over from
++ * deleted nodes; automatic numbers would renumber other nodes and could match them.
++ */
++&{/i2c5@11F00000/subpmic@34} {
++	regulator {
++		/*
++		 * Touch supply. LDO2 only: LDO3 powers the display, and the "vmc" and
++		 * "vfp" labels in this file are swapped. No node, no constraints.
++		 */
++		denniz_vtp: ldo2 {
++			phandle = <0x7001>;
++			regulator-name = "VTP";
++			regulator-min-microvolt = <3000000>;
++			regulator-max-microvolt = <3000000>;
++		};
++	};
++};
++
++&pio {
++	denniz_i2c0_pins: denniz-i2c0-pins {
++		phandle = <0x7002>;
++
++		pins {
++			pinmux = <0xcc01>, <0xcd01>;	/* GPIO204 SCL0, GPIO205 SDA0; keep the bootloader's pulls */
++		};
++	};
++
++	denniz_touch_pins: denniz-touch-pins {
++		phandle = <0x7003>;
++
++		irq {
++			pinmux = <0x1500>;	/* GPIO21 */
++			input-enable;
++			bias-pull-up;
++		};
++
++		reset {
++			pinmux = <0x1400>;	/* GPIO20: hold in reset before power is applied */
++			output-low;
++		};
++	};
++};
++
++&i2c0 {
++	status = "okay";
++	clock-div = <1>;	/* Mainline assumes this divider is fixed; CLOCK_DIV is programmable. */
++	clock-frequency = <400000>;
++	clocks = <&imp_iic_wrap_c 0>, <&infracfg_ao 73>;	/* bus gate as in the stock kernel, APDMA */
++	pinctrl-names = "default";
++	pinctrl-0 = <&denniz_i2c0_pins>;
++
++	/* Xiaomi parts, not on this board. */
++	/delete-node/ bq2597x-slave@66;
++	/delete-node/ bq27z561@55;
++	/delete-node/ xmusb350-charger@35;
++
++	touchscreen@38 {
++		compatible = "focaltech,ft3518";
++		reg = <0x38>;
++		interrupt-parent = <&pio>;
++		interrupts = <21 2>;		/* IRQ_TYPE_EDGE_FALLING */
++		reset-gpios = <&pio 20 1>;	/* GPIO_ACTIVE_LOW */
++		vcc-supply = <&denniz_vtp>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&denniz_touch_pins>;
++		touchscreen-size-x = <1080>;
++		touchscreen-size-y = <2400>;
++	};
++};
