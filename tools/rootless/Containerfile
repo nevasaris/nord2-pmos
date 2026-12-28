@@ -1,0 +1,4 @@
+# Tools for running pmbootstrap as root of an unprivileged user namespace (tools/rootless/run.sh).
+FROM docker.io/library/alpine:edge
+RUN apk add --no-cache bash blkid coreutils e2fsprogs e2fsprogs-extra git kpartx losetup openssl \
+	procps python3 rsync sgdisk tar util-linux util-linux-misc

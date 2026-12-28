@@ -1,0 +1,6 @@
+#!/bin/sh
+# The bound nodes belong to the host and already have mode 666.
+case "${2:-}" in
+	*/dev/null|*/dev/zero|*/dev/full|*/dev/random|*/dev/urandom|*/dev/tty|*/dev/ptmx) exit 0 ;;
+esac
+exec /bin/chmod "$@"

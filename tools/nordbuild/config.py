@@ -19,6 +19,8 @@ DEFAULTS = {
     "min_free_gb": "30",
     "jobs": "0",
     "ccache": "auto",
+    "variant": "headless",
+    "rootless": "0",
 }
 
 # Packages in dependency order. Device package depends on the other two.
@@ -33,6 +35,26 @@ PACKAGE_DEPENDS = {
     "linux-oneplus-denniz": [],
     "device-oneplus-denniz": ["firmware-oneplus-denniz-private", "linux-oneplus-denniz"],
 }
+
+# The mobile variant (R6) adds the shell and a Mesa that knows this GPU. Use it with its own remote_root.
+VARIANTS = {
+    "headless": {},
+    "mobile": {
+        "mesa": [],
+        "oneplus-denniz-mobile": ["mesa", "device-oneplus-denniz"],
+    },
+}
+
+
+def select_variant(name: str) -> None:
+    """Add the variant's packages to PACKAGES and PACKAGE_DEPENDS, in place: other modules share them."""
+    if name not in VARIANTS:
+        raise ConfigError(f"unknown variant '{name}'")
+    for package, depends in VARIANTS[name].items():
+        if package not in PACKAGES:
+            PACKAGES.append(package)
+            PACKAGE_DEPENDS[package] = depends
+
 
 # Files from the checkout that may be staged to the build host.
 SNAPSHOT_TOOLS = ["verify-recovery-image.py", "tools"]
@@ -67,6 +89,8 @@ class Config:
             "min_free_gb": int(self.min_free_gb),
             "jobs": int(self.jobs),
             "ccache": self.ccache,
+            "variant": self.variant,
+            "rootless": self.rootless == "1",
             "packages": PACKAGES,
             "package_depends": PACKAGE_DEPENDS,
             "snapshot_tools": SNAPSHOT_TOOLS,
@@ -102,4 +126,7 @@ def load(repo_root: Path | None = None) -> Config:
     if path.exists():
         config.values.update(_parse(path))
         config.path = path
+    if config.variant != "headless" and config.remote_root == DEFAULTS["remote_root"]:
+        raise ConfigError("a non-default variant needs its own remote_root, to keep the headless outputs")
+    select_variant(config.variant)
     return config

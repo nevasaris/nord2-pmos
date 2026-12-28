@@ -32,6 +32,13 @@ def verify_pair(ctx, boot: Path, root: Path, device_dir: Path, config_path: Path
     checks = [line for line in output.splitlines() if line.startswith("PASS:")]
     if not checks:
         raise PipelineError("pair verifier produced no PASS lines")
+    if ctx.cfg.get("variant") == "mobile":
+        mobile = subprocess.run([sys.executable, str(ctx.root / "tools/verify-mobile.py"), str(boot), str(root)],
+                                capture_output=True, text=True)
+        atomic_write(log_path, (output + mobile.stdout + mobile.stderr).encode(), 0o600)
+        if mobile.returncode != 0:
+            raise PipelineError("mobile verification failed: " + (mobile.stdout + mobile.stderr).strip()[-500:])
+        checks += [line for line in mobile.stdout.splitlines() if line.startswith("PASS:")]
     return checks
 
 

@@ -169,6 +169,8 @@ class SnapshotTests(unittest.TestCase):
 
 
 class FakeContext:
+    rootless = False
+
     def __init__(self, root: Path):
         self.root = root
         self.state_path = root / "state.json"

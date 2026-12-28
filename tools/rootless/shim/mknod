@@ -1,0 +1,12 @@
+#!/bin/sh
+# mknod PATH c MAJOR MINOR: a user namespace cannot create device nodes, so bind the existing one.
+set -eu
+name=${1##*/}
+# The tmpfs is sticky (1777). There, "> /dev/null" would fail for a node of another owner (fs.protected_regular).
+/bin/chmod 755 "${1%/*}"
+case "$name" in
+	ptmx) exec ln -s pts/ptmx "$1" ;;
+	null|zero|full|random|urandom|tty) : > "$1"; exec mount --bind "/dev/$name" "$1" ;;
+esac
+echo "mknod shim: unsupported node $1" >&2
+exit 1

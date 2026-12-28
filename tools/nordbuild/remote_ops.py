@@ -22,7 +22,7 @@ import tarfile
 import time
 
 from . import apkbuild
-from .config import PACKAGE_DEPENDS, PACKAGES
+from .config import PACKAGE_DEPENDS, PACKAGES, select_variant
 
 REQUIRED_TOOLS = ["git", "python3", "rsync", "mkbootimg", "unpack_bootimg", "debugfs", "blkid", "flock", "patch", "bwrap"]
 KERNEL_PATCHES_CACHE = "patchcheck.json"
@@ -99,6 +99,7 @@ class Context:
                 f"remote pipeline is not provisioned ({config_path} missing); run `make bootstrap`"
             )
         self.cfg = json.loads(config_path.read_text())
+        select_variant(self.cfg.get("variant", "headless"))
         self.manual_root = Path(self.cfg["manual_root"]).expanduser()
         self.pmaports = self.root / "pmaports"
         self.work = self.root / "work"
@@ -115,9 +116,16 @@ class Context:
     def pmbootstrap_script(self) -> Path:
         return Path(self.cfg["pmbootstrap_script"]).expanduser()
 
+    @property
+    def rootless(self) -> bool:
+        return bool(self.cfg.get("rootless"))
+
+    def container_cmd(self, *args: str) -> list[str]:
+        return [str(self.root / "tools/rootless/run.sh"), str(self.root), str(self.manual_root), *args]
+
     def pmb_cmd(self, *args: str, extra_global: list[str] | None = None) -> list[str]:
         command = [
-            sys.executable,
+            *(self.container_cmd("python3") if self.rootless else [sys.executable]),
             str(self.pmbootstrap_script),
             "-c",
             str(self.cfg_path),
@@ -126,6 +134,8 @@ class Context:
             "-p",
             str(self.pmaports),
         ]
+        if self.rootless:
+            command += ["--as-root", "-y"]
         if int(self.cfg.get("jobs") or 0) > 0:
             command += ["-j", str(self.cfg["jobs"])]
         if extra_global:
@@ -410,6 +420,8 @@ def bootstrap(ctx: Context) -> int:
                 line = f"aports = {ctx.pmaports}"
             elif line.strip().startswith("work") and "=" in line:
                 line = f"work = {ctx.work}"
+            elif line.strip().startswith("extra_packages") and ctx.cfg.get("variant") == "mobile":
+                line += ",oneplus-denniz-mobile"
             lines.append(line)
         if not any(line.strip().startswith("aports") for line in lines):
             lines += ["[pmbootstrap]", f"aports = {ctx.pmaports}", f"work = {ctx.work}"]
@@ -599,6 +611,12 @@ def _toolchain_digest(ctx: Context) -> str:
         "jobs": int(ctx.cfg.get("jobs") or 0),
         "ccache": ctx.cfg.get("ccache", "auto"),
     }
+    if getattr(ctx, "rootless", False):  # the container is part of the build environment
+        payload["rootless"] = {
+            str(path.relative_to(ctx.root)): sha256_file(path)
+            for path in sorted((ctx.root / "tools/rootless").rglob("*"))
+            if path.is_file() and path.name != "make-image.py"
+        }
     return sha256_bytes(json.dumps(payload, sort_keys=True).encode())
 
 
@@ -700,7 +718,7 @@ SUDO_REFRESH_LIMIT = 2 * 60 * 60
 def run_logged(ctx: Context, command: list[str], log_path: Path, interactive: bool = True) -> int:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     # Keep pmbootstrap on the SSH tty: a nested `script` creates a new sudo ticket per stage.
-    refresh = interactive and sys.stdin.isatty()
+    refresh = interactive and not getattr(ctx, "rootless", False) and sys.stdin.isatty()
     if refresh:
         result = subprocess.run(["sudo", "-v"])
         if result.returncode:
@@ -1000,9 +1018,17 @@ def make_image(
         install_started = time.time()
         print("generating image with pmbootstrap install (host only; no phone connection)")
         # Host-only image generation; --no-split follows device style, phone is never touched.
-        install_cmd = ctx.pmb_cmd(
-            "install", extra_global=["--no-ccache"] if clean else None
-        )
+        extra_global = ["--no-ccache"] if clean else None
+        if ctx.rootless:
+            # No loop devices here: pmbootstrap fills the rootfs, make-image.py writes the filesystems.
+            # Start from an empty rootfs: make-image.py edits it.
+            rc = run_logged(ctx, ctx.pmb_cmd("zap"), log_dir / "zap.log", interactive=interactive)
+            if rc != 0:
+                raise PipelineError(f"pmbootstrap zap failed (status {rc}); see {log_dir / 'zap.log'}")
+            throwaway = os.urandom(16).hex()  # replaced by the hash in private/login-hash
+            install_cmd = ctx.pmb_cmd("install", "--no-image", "--password", throwaway, extra_global=extra_global)
+        else:
+            install_cmd = ctx.pmb_cmd("install", extra_global=extra_global)
         rc = run_logged(ctx, install_cmd, log_dir / "install.log", interactive=interactive)
         manifest["timings"]["install"] = time.time() - install_started
         if rc != 0:
@@ -1011,9 +1037,13 @@ def make_image(
         export_dir = log_dir / "export"
         export_dir.mkdir(parents=True, exist_ok=True)
         export_started = time.time()
-        rc = run_logged(
-            ctx, ctx.pmb_cmd("export", str(export_dir)), log_dir / "export.log", interactive=interactive
-        )
+        if ctx.rootless:
+            export_cmd = ctx.container_cmd(
+                "python3", str(ctx.root / "tools/rootless/make-image.py"), str(ctx.root), str(export_dir)
+            )
+        else:
+            export_cmd = ctx.pmb_cmd("export", str(export_dir))
+        rc = run_logged(ctx, export_cmd, log_dir / "export.log", interactive=interactive)
         manifest["timings"]["export"] = time.time() - export_started
         if rc != 0:
             raise PipelineError(f"pmbootstrap export failed (status {rc}); see {log_dir / 'export.log'}")
