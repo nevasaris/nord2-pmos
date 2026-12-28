@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** The phone runs R8 with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.**
+> **Done on 2026-12-28: steps 1 and 3 to 6.** The phone runs R8 with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** R9 is built but not installed: step 7.
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -19,7 +19,7 @@ Step 2 is only for a phone that still reports R6. Step 1 decides.
 
 - **Stop** at 60 °C on any SoC zone, 42 °C battery, a changed picture, a lost SSH session, a log flood, a smell or swelling. For heat, smell or swelling, unplug USB first: power off does not cut power on this phone.
 - **Stop** at any line that starts with `STOP:` or `FAIL`. Keep the output. Do not try again in the same start.
-- **Never** run a plain `reboot`, unload the touch driver, or flash anything except `recovery` in step 6.
+- **Never** run a plain `reboot`, unload the touch driver, or flash anything except `recovery` in steps 6 and 7.
 - **On R7, never** run the installed `denniz-touch probe`, `load` or `enable`.
 - Someone stays with the phone the whole time.
 
@@ -316,6 +316,147 @@ sudo denniz-touch test
 
 In the third start the owner tapped once on each lower side; no taps were missed. Details: [R8-MOBILE.md](R8-MOBILE.md).
 
+## 7. R9: BUILT AND TESTED ON THE PC, NOT INSTALLED
+
+R9 is R8 plus two picture fixes: the right half of the display gets the line buffer levels of the left half, and the status bar stays clear of the round corners and the camera hole. Both are in the kernel, the second also in `oneplus-denniz-mobile`. So **R9 needs the two packages and a flash of `recovery`**, each with its own owner approval.
+
+| R9 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, from commit `REWRITTEN-COMMIT`, no local changes |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r9/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; use 7b) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r9/upgrade-from-r8` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `linux-oneplus-denniz-7.3.3-r9.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `oneplus-denniz-mobile-0.1-r3.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Kernel `Image` inside, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| **Way back:** what `recovery` holds now | `~/nord2-work/denniz-r8-session.example/r8-boot.img` on the PC, `LOCAL-ARTIFACT-DIGEST` |
+
+### Checked on the PC, 2026-12-28
+
+| Check | Result |
+| --- | --- |
+| `make verify` | Pass |
+| `make test` | 113 run, 105 pass, 8 skipped for missing kernel files |
+| Those 8, run with the r3 and R9 kernels | 6 pass, **2 fail**. They expect the r3 tree plus touch only, and stop at `denniz,usable-height` and `denniz,refresh-hz`, added on purpose in R6. R8 fails in the same way. Tests not changed |
+| Device tree in the R9 kernel | Byte for byte the one of R8; `clock-div = <1>` for touch |
+| Both changes in the built kernel | Yes, read from the machine code: connector type 16 (DSI), was 0; the table of 11 buffer registers and its messages are there, and not in R8 |
+| Kernel modules | All 1604 files are identical to R8, also the touch driver. So the touch autostart should stay valid |
+| QEMU: R8, upgrade, R9 boot, rollback, R8 boot | Pass. Exactly two packages; `/boot/boot.img` went from `ecadd98f…` to `216bf5e5…` and back to `ecadd98f…`. The upgraded one passes `verify-recovery-image.py`, has the R9 kernel and the same partition UUIDs |
+
+QEMU log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r9/vm-upgrade-r8r9/upgrade-test.log`. In QEMU `denniz-touch` and `postmarketos-zram-swap` fail, because its kernel has no modules.
+
+**Not proven:**
+
+- **The R9 kernel has never started, on anything.** QEMU used a plain 7.3.3 kernel.
+- The buffer levels were tried on the phone by hand only, not set by the kernel at boot. The icon positions were tried with a preloaded library, not with this kernel.
+- White lines and distortion with the GPU: not known whether R9 changes them.
+- The rollback has not been run on the phone.
+
+### 7a. Install the packages
+
+**OWNER OK.** `[QEMU]`; the copy commands are `[unverified]`. The stop limits at the top apply. First do step 1: expect `7.3.3-r8` and `0.1-r2`.
+
+```sh
+# on the PC
+export PHONE='<login>@172.16.42.1'
+S=$(mktemp -d "$HOME/denniz-r9-session.example"); cd "$S"
+rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r9/upgrade-from-r8/ r9/
+sha256sum r9/SHA256SUMS; (cd r9 && sha256sum -c SHA256SUMS)
+cp ~/nord2-work/denniz-r8-session.example/r8-boot.img . && sha256sum r8-boot.img
+tar -C r9 -cf - . | ssh "$PHONE" 'mkdir /tmp/nord2-example-25 && tar -C /tmp/nord2-example-25 -xf -'
+# on the phone, as root (sudo -s)
+test ! -e /root/nord2-example-25 && cp -r /tmp/nord2-example-25 /root/nord2-example-25
+cd /root/nord2-example-25 && sha256sum -c SHA256SUMS
+cmp builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY OK
+sha256sum /boot/boot.img
+denniz-ui stop; denniz-ui renderer software
+U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-25/upgrade linux-oneplus-denniz oneplus-denniz-mobile"
+$U -s | tail -5
+$U                         # answer Y
+sync
+apk info -v 2>/dev/null | grep denniz
+sha256sum "$(modinfo -n edt_ft5x06)"
+install -m 644 /boot/boot.img /tmp/nord2-example-26.img
+```
+
+- **Expected:** `SHA256SUMS` and `r8-boot.img` as in the table, `OK` for every file, `KEY OK` (R9 is signed with the R8 key), and `/boot/boot.img` is `f4ff82e9…` before the upgrade. The simulation lists **exactly two** packages. Afterwards `7.3.3-r9`, `0.1-r3`, and the touch driver `LOCAL-ARTIFACT-DIGEST`. Many "no longer available" lines are harmless.
+- **Stop when:** a hash differs, `KEY OK` is missing, any other package count, or an apk error. **Do not restart** before that is understood.
+- **Rollback:** 7d, step 1.
+
+### 7b. Check the boot image on the PC
+
+No restart between 7a and 7c. The commands are those of 6b with new names.
+
+```sh
+# on the PC, in $S
+scp "$PHONE:/tmp/nord2-example-26.img" r9-boot.img
+ssh "$PHONE" sha256sum /tmp/nord2-example-26.img; sha256sum r9-boot.img
+python3 ./verify-recovery-image.py r9-boot.img
+ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
+ids r9-boot.img > new.ids; ids r8-boot.img > old.ids
+test -s new.ids && cmp new.ids old.ids && echo SAME
+unpack_bootimg --boot_img r9-boot.img --out unpacked >/dev/null
+gzip -dc unpacked/kernel | sha256sum
+```
+
+- **Expected:** equal hashes, `PASS`, `SAME`, and the kernel `d665f1d1…` from the table. The hash of `r9-boot.img` itself is not known beforehand; write it down.
+- **Stop when:** any of the four is missing. Do not flash; do 7d, step 1.
+
+### 7c. Flash `recovery`
+
+**OWNER OK, separately.** Phone cool, someone beside it. Enter fastboot and check the device with the first four commands of step 3, then:
+
+```sh
+fastboot getvar partition-size:recovery     # 8000000, with or without 0x
+fastboot flash recovery r9-boot.img
+fastboot reboot recovery
+```
+
+After SSH is back, wait a minute, then on the phone:
+
+```sh
+uname -v
+sudo dmesg | grep denniz-lkfb
+ls /sys/class/drm
+sudo denniz-touch load; sudo denniz-ui status
+```
+
+- **Expected:** `OKAY` twice. Kernel `#1 SMP PREEMPT Mon Dec 28 14:53:08 UTC 2026`. `denniz-lkfb: right half FIFO levels copied from the left half`. A `card0-DSI-1`, no `card0-Unknown-1`. Touch on, 7 controllers armed, shell inactive.
+- **Stop when:** a fastboot error, a second device, another product or size, no SSH after 3 minutes, a wrong or dark picture, fewer than 7 controllers. Then 7d.
+- **`FIFO levels left alone`** is not dangerous: the kernel found other values than expected and changed nothing. The flicker will be back. Keep the log, do not start the GPU test.
+- **Touch refused:** do not try again in the same start. `sudo denniz-touch disable`, then step 3.
+
+### What the owner should look at
+
+**OWNER OK for each start of the shell.** At most 5 minutes each; stop limits as above.
+
+1. **Text console, before the shell starts:** is the top right still, without rows jumping sideways?
+2. **`sudo denniz-ui start`, software drawing:** do the battery and the end of the clock stay still for a minute? Are the Wi-Fi and battery icons fully visible, clear of the round corners and the camera hole? Do unlock, app list, keyboard and going home still work by touch?
+3. **Only if 2 is good, with its own OK, the GPU:** `sudo denniz-ui stop; sudo denniz-ui renderer gpu; sudo denniz-ui start`. Are the white lines, distortion and flicker gone, fewer or the same? Afterwards `sudo denniz-ui stop; sudo denniz-ui renderer software`.
+
+`denniz-ui stop` needed SIGKILL on R8 and left the unit `failed`; R9 does not change that.
+
+### 7d. Back to R8
+
+**OWNER OK.** Package part `[QEMU]`, flash `[unverified]`. If R9 does not start, do step 2 first, then step 1 over SSH: the modules of R8 and R9 are the same. **R8 has the status bar flicker again,** also because the trial values are lost at every restart.
+
+1. On the phone, as root:
+   ```sh
+   denniz-ui stop
+   cp /etc/apk/world /root/nord2-example-37
+   apk add --repositories-file /dev/null -X /root/nord2-example-25/rollback linux-oneplus-denniz=7.3.3-r8 oneplus-denniz-mobile=0.1-r2
+   cp /root/nord2-example-37 /etc/apk/world     # drop the version pins
+   sync; sha256sum /boot/boot.img       # expected f4ff82e9…, as before R9
+   ```
+2. Enter fastboot and check the device as in step 3; without SSH, use the power button and boot menu. On the PC, in `$S`:
+   ```sh
+   sha256sum r8-boot.img                # LOCAL-ARTIFACT-DIGEST
+   fastboot flash recovery r8-boot.img
+   fastboot reboot recovery
+   ```
+
 ## Known gaps
 
 - **The login name is not in the repo.**
@@ -326,4 +467,4 @@ In the third start the owner tapped once on each lower side; no taps were missed
 
 ## Last resort: the phone does not start any more
 
-**OWNER OK. Flashing `userdata` erases everything on the phone.** Try the rollback of 6c first. After that, the choices are the R6 pair in `~/nord2-work/denniz-r6-flash-7TCIUvfL` (its `SHA256SUMS` lists both files) or the r3 pair in `build-host.example.invalid:~/nord2-work/rollback-r3-on-phone`. Follow [FIRST-BOOT.md](FIRST-BOOT.md) sections 2 and 3 with the chosen pair and its own checksums, not the hashes printed there. The r3 pair also needs the r5 thermal module (R6-MOBILE.md section 4).
+**OWNER OK. Flashing `userdata` erases everything on the phone.** Try the rollback of 7d first, or of 6c before R9. After that, the choices are the R6 pair in `~/nord2-work/denniz-r6-flash-7TCIUvfL` (its `SHA256SUMS` lists both files) or the r3 pair in `build-host.example.invalid:~/nord2-work/rollback-r3-on-phone`. Follow [FIRST-BOOT.md](FIRST-BOOT.md) sections 2 and 3 with the chosen pair and its own checksums, not the hashes printed there. The r3 pair also needs the r5 thermal module (R6-MOBILE.md section 4).
