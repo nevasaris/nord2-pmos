@@ -1,4 +1,4 @@
-"""Offline tests of the touchscreen device-tree change (TOUCHSCREEN.md step 2).
+"""Offline tests of the touchscreen device-tree change (docs/TOUCHSCREEN.md step 2).
 
 The patch is always applied to a small tree made from the i2c0 and i2c5 blocks of
 denniz.patch. The check against the whole r3 tree needs two built files, each a .dtb
@@ -143,7 +143,7 @@ class TouchChecks:
         bus = self.new[BUS]
         self.assertEqual(bus["status"], b"okay\0")
         self.assertEqual(cells(bus["clock-frequency"]), (400000,))
-        self.assertEqual(cells(bus["clock-div"]), (1,))  # TOUCHSCREEN.md section 10
+        self.assertEqual(cells(bus["clock-div"]), (1,))  # docs/TOUCHSCREEN.md section 10
         wrap, gate, infra, dma = cells(bus["clocks"])
         self.assertEqual((gate, dma), (0, 73))
         self.assertEqual(infra, cells(self.base[BUS]["clocks"])[2])

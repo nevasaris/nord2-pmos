@@ -1,7 +1,7 @@
 #!/bin/sh
 # Try the touch driver next to this file on a phone running R7. Installs nothing: copy the directory to /run.
 #   sudo sh try.sh check | probe | test
-# Run "probe" once per boot, right after a restart. See TOUCHSCREEN.md section 9.
+# Run "probe" once per boot, right after a restart. See docs/TOUCHSCREEN.md section 9.
 set -eu
 cd "$(dirname "$0")"
 stop() { echo "STOP: $*" >&2; exit 1; }

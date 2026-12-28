@@ -1,6 +1,6 @@
 # Nord 2 build pipeline: implementation plan and usage guide
 
-**Status: implemented locally; remote validation pending.** Use `make check` and `make test` for offline checks. The checklist below describes acceptance criteria, not completed validation. Keep the [manual build environment](README.md#build-on-108010) intact.
+**Status: implemented locally; remote validation pending.** Use `make check` and `make test` for offline checks. The checklist below describes acceptance criteria, not completed validation. Keep the [manual build environment](../README.md#build-on-108010) intact.
 
 ## Source baseline and rollback
 
@@ -38,7 +38,7 @@ Use Make for discoverable commands, Python 3 for orchestration and tests, SSH fo
 ### 3. Generate, verify and archive matched images
 
 - [ ] Implement `make image` as a host-only pmbootstrap install/export using the selected packages. `make full` starts from clean build state, bypasses development caches and requires a clean source snapshot. Neither command accepts a phone target.
-- [ ] Run [verify-recovery-image.py](verify-recovery-image.py) unchanged for Android v2 layout, recovery capacity, kernel and donor payload checks. Add a separate read-only pair verifier for `boot.img` and `oneplus-denniz.img`: inspect the inner boot/root filesystems, compare the expected root identifier with the actual filesystem, check storage dependencies in the initramfs and match the kernel release to installed modules. Fail closed if a check cannot be completed.
+- [ ] Run [verify-recovery-image.py](../verify-recovery-image.py) unchanged for Android v2 layout, recovery capacity, kernel and donor payload checks. Add a separate read-only pair verifier for `boot.img` and `oneplus-denniz.img`: inspect the inner boot/root filesystems, compare the expected root identifier with the actual filesystem, check storage dependencies in the initramfs and match the kernel release to installed modules. Fail closed if a check cannot be completed.
 - [ ] Save both images together with `SHA256SUMS`, `manifest.json`, the kernel config, package versions, source identity, build timings, logs and verification results. Use unique build IDs including time and revision, with a suffix for dirty snapshots. Restrict access to the build user. Images can contain per-device data.
 - [ ] Expose `make builds` and `make verify BUILD=<id>`. Publish `latest-verified` atomically only after all checks pass. Keep failed runs separate. Never replace a manually designated known-good build. No automatic pruning in the first version.
 
@@ -71,7 +71,7 @@ Run from the repository root on the development machine. The build host is `buil
 
 ### First setup and first build
 
-1. Install Git, Make, Python 3 and an SSH client locally. Confirm host access and verify the host key through a trusted channel. The host needs the pinned tools, pmaports checkout and device-specific inputs described in the [README](README.md). Do not put private inputs in this checkout.
+1. Install Git, Make, Python 3 and an SSH client locally. Confirm host access and verify the host key through a trusted channel. The host needs the pinned tools, pmaports checkout and device-specific inputs described in the [README](../README.md). Do not put private inputs in this checkout.
 2. Run the checks below. Resolve every `doctor` failure before starting a build. Run builds in an interactive terminal. Each pmbootstrap stage validates sudo on the shared SSH terminal before logging starts. During that stage, the runner requests noninteractive renewal once a minute for up to two hours. No renewal process runs between stages or after exit. Stay available for prompts: host policy can require reauthentication, and image account setup may need input.
 
 ```sh

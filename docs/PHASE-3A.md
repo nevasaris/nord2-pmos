@@ -82,12 +82,12 @@ Run with `make test`. The pinned base driver is kept in `tests/lvts/lvts_thermal
 
 `tests/lvts/journal-samples.txt` holds **485 original events**:
 
-- **478 from the phone's current boot,** the one PHASE-3.md describes with 447 events. It is still running and still logging. This is every event in its journal, exported on 2026-12-27 at about 80,800 s uptime.
+- **478 from the phone's current boot,** the one docs/PHASE-3.md describes with 447 events. It is still running and still logging. This is every event in its journal, exported on 2026-12-27 at about 80,800 s uptime.
 - **7 from three earlier boots,** recovered from local session records. The journal no longer holds those boots.
 
 **Export:** over USB, unprivileged and read-only, with the ED25519 host key checked against the expected fingerprint. Only `lvts: stage 3` lines were taken, with hostname and pointer removed on the phone. The temporary host-key file and raw export have been deleted.
 
-**Cross-checks:** the first 447 events give the same counts as PHASE-3.md: 501 GPU0, 482 GPU1 and 272 double calibration words in 894 snapshots. The 24 events recovered earlier are identical in the export.
+**Cross-checks:** the first 447 events give the same counts as docs/PHASE-3.md: 501 GPU0, 482 GPU1 and 272 double calibration words in 894 snapshots. The 24 events recovered earlier are identical in the export.
 
 What the data shows:
 

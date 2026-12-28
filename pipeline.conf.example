@@ -16,7 +16,7 @@ min_free_gb = 30
 jobs = 0
 # auto uses ccache only when the build host has it; off disables it.
 ccache = auto
-# headless (default), or mobile for the experimental R6 image (R6-MOBILE.md). mobile needs its own remote_root.
+# headless (default), or mobile for the experimental R6 image (docs/R6-MOBILE.md). mobile needs its own remote_root.
 variant = headless
 # 1 runs pmbootstrap in an unprivileged Podman container: no sudo prompts, no loop devices.
 rootless = 0

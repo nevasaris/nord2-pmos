@@ -1,6 +1,6 @@
 # R6: experimental mobile image for the OnePlus Nord 2 5G (DN2103)
 
-**Status: replaced on the phone by [R8](R8-MOBILE.md). Touch does not work reliably in R6 or R7: the bus runs too fast.** Live results of R6 are in [R7-MOBILE.md](R7-MOBILE.md), those of R8 in R8-MOBILE.md. The text below was written before the first boot. One handset only: its panel is damaged at the bottom, and the image contains its private Wi-Fi calibration. Do not publish it.
+**Status: replaced on the phone by [R8](R8-MOBILE.md). Touch does not work reliably in R6 or R7: the bus runs too fast.** Live results of R6 are in [R7-MOBILE.md](R7-MOBILE.md), those of R8 in docs/R8-MOBILE.md. The text below was written before the first boot. One handset only: its panel is damaged at the bottom, and the image contains its private Wi-Fi calibration. Do not publish it.
 
 | | |
 | --- | --- |
@@ -34,7 +34,7 @@
 
 The kernel offers a 1080×1680 display, so every program, dialog and the keyboard fits inside it by construction. The touch driver uses the same limit and shortens its axis to match, so positions are **not** rescaled. A finger that lands on or slides into the lower part is ignored until it is lifted.
 
-The value comes from the device tree (`denniz,usable-height`). To change it, set `USABLE_HEIGHT` in `/etc/denniz/mobile.conf` and restart through fastboot (R7-MOBILE.md). Kernel messages before the shell starts keep the built-in value.
+The value comes from the device tree (`denniz,usable-height`). To change it, set `USABLE_HEIGHT` in `/etc/denniz/mobile.conf` and restart through fastboot (docs/R7-MOBILE.md). Kernel messages before the shell starts keep the built-in value.
 
 ### How the GPU reaches the screen
 
@@ -88,13 +88,13 @@ QEMU used a plain Linux 7.3.3 with the same display patch, **not the phone's ker
 | r3 pair that matches the phone's current `boot.img` | **Available**, copied to `build-host.example.invalid:~/nord2-work/rollback-r3-on-phone` with checksums, both images verified as a pair |
 | r5 thermal module | Available in the same directory. The r3 pair has the r3 module, so copy this one after a rollback |
 | `recovery` partition as it was before touch work | Available, checksums rechecked: `~/Projects/oneplusnord2-5g/recovery-before-touch`. **Useless alone once `userdata` is replaced**, because it looks for the old root filesystem |
-| TWRP | Available, checksum matches FIRST-BOOT.md |
-| Other r3 pair, `EXAMPLE-BUILD-ID` | Images match their checksums and each other. `make verify` still fails on its archived `kernel.config` (PHASE-3A.md) |
+| TWRP | Available, checksum matches docs/FIRST-BOOT.md |
+| Other r3 pair, `EXAMPLE-BUILD-ID` | Images match their checksums and each other. `make verify` still fails on its archived `kernel.config` (docs/PHASE-3A.md) |
 | `latest-verified` of the headless pipeline | **Do not use.** It is r4, which failed on the phone |
 | **Current `userdata`** | **Gap: not backed up** |
 | **Stock Android** | **Gap: no verified way back** |
 
-Copy anything you need from the phone first, at least `/etc/NetworkManager/system-connections`, and keep it private. To roll back, flash the r3 pair with the steps in FIRST-BOOT.md and check its `SHA256SUMS` instead of the hashes printed there.
+Copy anything you need from the phone first, at least `/etc/NetworkManager/system-connections`, and keep it private. To roll back, flash the r3 pair with the steps in docs/FIRST-BOOT.md and check its `SHA256SUMS` instead of the hashes printed there.
 
 ## 5. First boot, supervised
 
@@ -105,7 +105,7 @@ Have an inline USB meter if possible, the phone out of its case on a hard surfac
 ### Flash
 
 1. Copy `boot.img`, `oneplus-denniz.img` and `SHA256SUMS` from the artifact directory. Check them.
-2. Follow FIRST-BOOT.md sections 2 and 3 with these files: `userdata` first, then `recovery`. Nothing else.
+2. Follow docs/FIRST-BOOT.md sections 2 and 3 with these files: `userdata` first, then `recovery`. Nothing else.
 3. The SSH host key is new. Your SSH key, user name and password are the same as before.
 
 ### Look first, change nothing
@@ -130,7 +130,7 @@ sudo denniz-touch test      # corners, then one slow finger from top to bottom. 
 sudo denniz-touch enable
 ```
 
-- `probe` stops unless the chip answers `0x54 0x52`. If it stops, restart through fastboot (R7-MOBILE.md, "Restarting this phone"); the driver stays blocked.
+- `probe` stops unless the chip answers `0x54 0x52`. If it stops, restart through fastboot (docs/R7-MOBILE.md, "Restarting this phone"); the driver stays blocked.
 - In `test`, X should run 0–1079 and Y 0–1679. Reports must end when the finger enters the lower part.
 
 ### GPU

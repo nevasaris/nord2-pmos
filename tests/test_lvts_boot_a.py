@@ -1,4 +1,4 @@
-"""Offline tests of the "Boot A" measurement driver (PHASE-3B-SENSORS.md section 6).
+"""Offline tests of the "Boot A" measurement driver (docs/PHASE-3B-SENSORS.md section 6).
 
 tests/lvts/diag/boot-a.patch goes on top of the r3 driver, that is the pinned kernel
 plus denniz.patch only. It is an experiment and must stay out of the kernel package.

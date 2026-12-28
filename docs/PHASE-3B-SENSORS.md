@@ -242,7 +242,7 @@ If a controller's clock is off when the driver starts, only `CLKEN` is read, bec
 | Suspend is refused while waiting and sampling, at most about 12 minutes. A suspend that began before the driver loaded is not stopped | Suspend stops the LVTS clock |
 | The module cannot be unloaded | Reloading breaks the sensors until reboot |
 
-**Protection is that of r3, with its known weaknesses:** the stage 3 check can miss real heat (PHASE-3.md, T3). Boot A does not improve that.
+**Protection is that of r3, with its known weaknesses:** the stage 3 check can miss real heat (docs/PHASE-3.md, T3). Boot A does not improve that.
 
 #### Test evidence
 
@@ -286,7 +286,7 @@ Module SHA-256: `f7bf8d42c6a483702f043fed620a4bf9bc90f62c15ff99e9ca3457276080938
    - all 17 zones are present and readable, none at 45 °C or more
    - battery below 42 °C and less than 10 °C above its start; the current is shown
    - no kernel warning, no reboot, no lost connection
-4. **On "STOP", reboot to r3 at once.** The PHASE-3.md stop criteria apply as well. Keep the phone idle, without load.
+4. **On "STOP", reboot to r3 at once.** The docs/PHASE-3.md stop criteria apply as well. Keep the phone idle, without load.
 5. When sampling is done, the script collects the results by itself. Then run `parse_boot_a.py NEW-DIRECTORY/data` and read its warnings first.
 6. Reboot. Check that r3 runs in mode 3 and both domains are armed. Never unload or rebind the driver.
 
@@ -307,7 +307,7 @@ Module SHA-256: `f7bf8d42c6a483702f043fed620a4bf9bc90f62c15ff99e9ca3457276080938
 
 ### Boot A result and decision
 
-Reparsed `~/nord2-work/denniz-boot-a/data/run.csv` and counted fresh CSV rows: 3192 ticks, none skipped, 54,132 fresh. MCU0–2: 51.2%, 0.0% (rounded), 73.5% echoes; AP0–3: 0.0%, 64.0%, 50.6%, 12.4%. Largest absolute junk correlation (junk vs usable, where defined) was 0.0535 or less at lags 1–5 and 0.0408 or less across all same-tick sensor pairs, including different controllers. Not proof of independence. All CLKEN read zero before setup (not proof of earlier bootloader activity or reset); afterwards IDs 0x81–0x87, CALSCALE zero. The trusted minute medians span only 31.2–31.7 °C.
+Reparsed `~/nord2-work/denniz-boot-a/run3/data` and counted fresh CSV rows: 3192 ticks, none skipped, 54,132 fresh. MCU0–2: 51.2%, 0.0% (rounded), 73.5% echoes; AP0–3: 0.0%, 64.0%, 50.6%, 12.4%. Largest absolute junk correlation (junk vs usable, where defined) was 0.0535 or less at lags 1–5 and 0.0408 or less across all same-tick sensor pairs, including different controllers. Not proof of independence. All CLKEN read zero before setup (not proof of earlier bootloader activity or reset); afterwards IDs 0x81–0x87, CALSCALE zero. The trusted minute medians span only 31.2–31.7 °C.
 
 **Keep Boot B.** A scale-only boot is simpler but less informative given the reciprocal fit. A stop-only test has less motivation now. Test the vendor bundle, including its filter; also inspect mixed cold and false-hot results, not just exact echoes. A filtered result need not match the last denominator.
 
@@ -363,7 +363,7 @@ Apply `tests/lvts/diag/boot-a.patch` then `boot-b.patch` to r3 only. Neither goe
 
 ## 9. Second review
 
-GPT-6.3 Astra reviewed the first version (`~/nord2-work/review-notes/first-review.md`). I checked its points against the sources and the raw data.
+GPT-6.3 Astra reviewed the first version (`~/nord2-work/denniz-l2/astra-opinion.txt`). I checked its points against the sources and the raw data.
 
 **Accepted and corrected above:**
 
@@ -387,6 +387,6 @@ GPT-6.3 Astra reviewed the first version (`~/nord2-work/review-notes/first-revie
 | Stop, idle and timeout checks, hiding the test sensor, extra arming rules, **for Boot A** | No controller is changed, so there is nothing to guard beyond r3. Accepted for Boot B |
 | Disconnect from charging as a condition, **for Boot A** | USB is needed to watch the run live. My first reason, "no new risk", was wrong: charging is not controlled and suspend is refused |
 
-**Its review of the finished module** (`~/nord2-work/review-notes/finished-module.md`) found no defect that needs a rebuild and confirmed the first two rejections above. Accepted and corrected in section 6: the unsafe switch, missing live checks, the overstated timing and heat evidence, flags described as exclusion, frozen values, uncounted gaps, `CONFIG` status bits, and the unknown TOPRGU state.
+**Its review of the finished module** (`~/nord2-work/denniz-l2/astra-boot-a-review.txt`) found no defect that needs a rebuild and confirmed the first two rejections above. Accepted and corrected in section 6: the unsafe switch, missing live checks, the overstated timing and heat evidence, flags described as exclusion, frozen values, uncounted gaps, `CONFIG` status bits, and the unknown TOPRGU state.
 
 [v4]: https://lkml.iu.edu/hypermail/linux/kernel/2106.0/02926.html

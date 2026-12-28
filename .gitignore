@@ -5,3 +5,4 @@
 /pipeline.conf
 __pycache__/
 *.pyc
+/.lvts-work/

@@ -23,7 +23,7 @@ Acceptance: the host sees `fastboot devices`, `fastboot getvar is-userspace` ret
 
 ## Test module
 
-Source: [`denniz_fastboot_handoff.c`](device/testing/linux-oneplus-denniz/denniz_fastboot_handoff.c). Built on the build host against the pinned tree with the phone's exact `/proc/config.gz` (identical `.config` after `olddefconfig`), GCC 16.2.0 from the pmbootstrap cache. `vermagic` matches the installed `lvts_thermal` module; all 17 imported symbols are exported by the running kernel. SHA-256 `a3eae3534deb3c45454ed6683a7b8b99aad52e6bfcc6a7f1cd04c6e581fb110e`; copied to `~/denniz_fastboot_handoff.ko` on the phone.
+Source: [`denniz_fastboot_handoff.c`](../device/testing/linux-oneplus-denniz/denniz_fastboot_handoff.c). Built on the build host against the pinned tree with the phone's exact `/proc/config.gz` (identical `.config` after `olddefconfig`), GCC 16.2.0 from the pmbootstrap cache. `vermagic` matches the installed `lvts_thermal` module; all 17 imported symbols are exported by the running kernel. SHA-256 `a3eae3534deb3c45454ed6683a7b8b99aad52e6bfcc6a7f1cd04c6e581fb110e`; copied to `~/denniz_fastboot_handoff.ko` on the phone.
 
 Behaviour: refuses to load unless the machine is `oneplus,denniz`, `rtc0` is bound to `mt6397-rtc` at base `0x588` with the MT6358 commit register, and `RTC_FAST_BOOT` is clear. Loading only reads. On a restart with command exactly `bootloader` it sets bit 13 under the RTC driver's lock, commits it, reads it back and logs the result. Any other reboot is untouched. Not autoloaded; `rmmod` disarms it.
 

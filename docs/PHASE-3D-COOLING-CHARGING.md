@@ -11,13 +11,13 @@ The smallest heat change with good evidence is now written: mainline CPU idle-in
 ## Sources and limits
 
 - Port source: `device/testing/linux-oneplus-denniz/denniz.patch`, `denniz-lvts-confirm.patch`, R9 package patches and `denniz_defconfig`.
-- Installed observations: `PHASE-3.md`, `R6-MOBILE.md`, `R8-MOBILE.md`, `PHONE-TEST-CHECKLIST.md`, and the saved R8/R9 session logs those notes summarize.
+- Installed observations: `docs/PHASE-3.md`, `docs/R6-MOBILE.md`, `docs/R8-MOBILE.md`, `docs/PHONE-TEST-CHECKLIST.md`, and the saved R8/R9 session logs those notes summarize.
 - OnePlus Android 11 source, commit `48f1797695e24d46986a7c87dd91dd21cbf8c342`:
   - `arch/arm64/boot/dts/mediatek/oplus6893/common/oplus6893_20817_charger.dtsi`
   - `drivers/power/oplus/charger_ic/oplus_mp2650.c` and `.h`
   - `drivers/power/oplus/oplus_charger.c`
   - `drivers/power/oplus/oplus_battery_mtk6893R.c`
-  - vendor LVTS and CPUFreq sources named in `PHASE-3-DESIGN.md` and `PHASE-3B-SENSORS.md`.
+  - vendor LVTS and CPUFreq sources named in `docs/PHASE-3-DESIGN.md` and `docs/PHASE-3B-SENSORS.md`.
 - Pinned kernel source on build-host.example.invalid: `~/nord2-work/denniz-pipeline-r9/kernel-dev/pristine`, base `b47fa6cd6f7c`.
 
 No MP2650 datasheet, bootloader source, battery maker limits, actual CPU frequency or GPU clock value was available. The live charger registers were read once on 2026-12-28 (below); all other charger statements remain source facts or inference.
@@ -26,24 +26,24 @@ No MP2650 datasheet, bootloader source, battery maker limits, actual CPU frequen
 
 ## CPU clocks
 
-**R9 has no active CPUFreq policy.** The custom driver and its MCUPM device-tree node exist in the source (`denniz.patch:4176`, `:6631-6638`), but `CONFIG_ARM_MT6893_MCUPM_CPUFREQ` is not set. The phone previously showed no policies (`PHASE-3.md:75-76`), and R9 kept the R8 kernel modules (`PHONE-TEST-CHECKLIST.md:357-359`).
+**R9 has no active CPUFreq policy.** The custom driver and its MCUPM device-tree node exist in the source (`denniz.patch:4176`, `:6631-6638`), but `CONFIG_ARM_MT6893_MCUPM_CPUFREQ` is not set. The phone previously showed no policies (`docs/PHASE-3.md:75-76`), and R9 kept the R8 kernel modules (`docs/PHONE-TEST-CHECKLIST.md:357-359`).
 
-The custom driver says the bootloader-loaded **MCUPM firmware owns the CPU PLLs and Vproc/Vsram rails** (`denniz.patch:6658-6675`). With its Linux driver absent, Linux neither knows nor requests OPP changes. Live rail readings suggested A78 at the lowest table voltage and A55/CCI at the highest, but voltage is not frequency (`PHASE-3.md:78-84`). Therefore:
+The custom driver says the bootloader-loaded **MCUPM firmware owns the CPU PLLs and Vproc/Vsram rails** (`denniz.patch:6658-6675`). With its Linux driver absent, Linux neither knows nor requests OPP changes. Live rail readings suggested A78 at the lowest table voltage and A55/CCI at the highest, but voltage is not frequency (`docs/PHASE-3.md:78-84`). Therefore:
 
 - controller now: bootloader/MCUPM inherited state;
 - actual frequencies: **unknown**;
 - Linux CPU thermal slowdown on installed R9: **none**;
-- SSPM/SCP thermal control: no Linux start path found; secure or boot-chain firmware activity remains unknown (`PHASE-3B-SENSORS.md`, section 4).
+- SSPM/SCP thermal control: no Linux start path found; secure or boot-chain firmware activity remains unknown (`docs/PHASE-3B-SENSORS.md`, section 4).
 
 ## GPU clock
 
-Panfrost runs the Mali-G77, but the Denniz DT has no GPU OPP table. The clock and voltage stay at the bootloader-set values (`R6-MOBILE.md:46`). There is consequently no Panfrost devfreq device, no devfreq cooling device and no thermal map for GPU0/GPU1. An earlier direct MFGPLL rate change hung boot because the vendor switches to a safe sub-clock first (`denniz.patch:29-31`).
+Panfrost runs the Mali-G77, but the Denniz DT has no GPU OPP table. The clock and voltage stay at the bootloader-set values (`docs/R6-MOBILE.md:46`). There is consequently no Panfrost devfreq device, no devfreq cooling device and no thermal map for GPU0/GPU1. An earlier direct MFGPLL rate change hung boot because the vendor switches to a safe sub-clock first (`denniz.patch:29-31`).
 
-R9's five-minute GPU session reached 45.7 °C SoC and 30.2 °C battery, below the supervised limits, but that is not a load or throttling proof (`PHONE-TEST-CHECKLIST.md:455-466`).
+R9's five-minute GPU session reached 45.7 °C SoC and 30.2 °C battery, below the supervised limits, but that is not a load or throttling proof (`docs/PHONE-TEST-CHECKLIST.md:455-466`).
 
 ## Thermal trips and final action
 
-Installed R9 uses the permanent MT6893 LVTS converter setup and mode 3 confirmation. R9 reported all 17 zones and seven controllers armed (`PHONE-TEST-CHECKLIST.md:319-331`). The driver defaults to sensor-confirmed mode 3 (`denniz-lvts-confirm.patch:486-490`) and calls `emergency_restart()` on confirmed heat (`:629`).
+Installed R9 uses the permanent MT6893 LVTS converter setup and mode 3 confirmation. R9 reported all 17 zones and seven controllers armed (`docs/PHONE-TEST-CHECKLIST.md:319-331`). The driver defaults to sensor-confirmed mode 3 (`denniz-lvts-confirm.patch:486-490`) and calls `emergency_restart()` on confirmed heat (`:629`).
 
 | Protection | Installed R9 result |
 | --- | --- |
@@ -52,24 +52,24 @@ Installed R9 uses the permanent MT6893 LVTS converter setup and mode 3 confirmat
 | Kernel `critical` trips | None |
 | LVTS comparator | 117 °C on both domains (`denniz.patch:52-64`) |
 | Mode 3 software polling backstop | Restarts on sustained readings near threshold; effective point is about 112 °C by design |
-| Kernel watchdog | About 31 s in the earlier live read; recovery from thermal-path failure is untested (`PHASE-3.md:33-34`) |
-| Forced poweroff fallback | Disabled; ordinary critical shutdown is not yet a safe final action (`PHASE-3.md:65-69`) |
+| Kernel watchdog | About 31 s in the earlier live read; recovery from thermal-path failure is untested (`docs/PHASE-3.md:33-34`) |
+| Forced poweroff fallback | Disabled; ordinary critical shutdown is not yet a safe final action (`docs/PHASE-3.md:65-69`) |
 
 **What hardware does by itself:** the LVTS comparator can assert the shared TOPRGU thermal-reset request in direct mode 2, but mode 3 deliberately disables that direct request and handles the interrupt in Linux because the old GPU setup produced false alarms. The permanent setup fixed the observed converter problem and has armed cleanly on R9, but the direct reset path has not earned a long clean trial. PMIC or silicon thermal shutdown may exist, but no source or live proof here establishes its threshold or coverage. Do not count it as protection.
 
 ## Charging controller and pack
 
-The active Linux power supply is the TI bq28z610 fuel gauge on `i2c7`; it reports the two-cell pack but does not control the charger (`denniz.patch:4137-4145`, `PHASE-3.md:100-106`). The MT6360 charger child is deliberately disabled because Denniz charges through another chip (`denniz.patch:4104-4113`). The Type-C port is sink-only and advertises 5 V only (`denniz.patch:4114-4121`).
+The active Linux power supply is the TI bq28z610 fuel gauge on `i2c7`; it reports the two-cell pack but does not control the charger (`denniz.patch:4137-4145`, `docs/PHASE-3.md:100-106`). The MT6360 charger child is deliberately disabled because Denniz charges through another chip (`denniz.patch:4104-4113`). The Type-C port is sink-only and advertises 5 V only (`denniz.patch:4114-4121`).
 
 OnePlus board source identifies an MP2650-family charger on `i2c11`, address `0x5c`, 100 kHz (`oplus6893_20817_charger.dtsi:2262-2277`). The board is two cells (`:129-136`). Stock normal limits are per cell: 4.435 V and 1.1 A from 16-45 °C, 4.130 V and 0.6 A from 45-53 °C, with software stopping above 53 °C (`:80-93`). The ordinary termination current is 120 mA and recharge drop 100 mV (`:43-45`). These are source values for a new pack, not verified live settings or recommendations for this 1311-cycle pack.
 
 ### Who controls it now
 
-- **Linux:** nobody. There is no MP2650 node or driver in the port (`PHASE-3.md:108-115`).
+- **Linux:** nobody. There is no MP2650 node or driver in the port (`docs/PHASE-3.md:108-115`).
 - **Bootloader or the last Android session:** probably left the MP2650 registers that now govern charging; exact state unknown.
 - **MP2650-family chip:** performs whichever current, voltage, enable, termination, timer and NTC behavior those surviving registers request.
 - **bq28z610 gauge:** reports voltage, current, temperature, state of charge and health data. Its protection/FET configuration has not been read, so it is not credited with a cutoff.
-- **OnePlus fast charge:** stock source uses proprietary WRAP/charger-ID software and a two-cell path (`oplus6893_20817_charger.dtsi:127-137`). That software is absent, the Linux Type-C policy is 5 V only, and the observed session had no PD contract (`PHASE-3.md:105`). Fast charge is therefore not expected to be active, but only a USB-meter/current trace can prove that for a session.
+- **OnePlus fast charge:** stock source uses proprietary WRAP/charger-ID software and a two-cell path (`oplus6893_20817_charger.dtsi:127-137`). That software is absent, the Linux Type-C policy is 5 V only, and the observed session had no PD contract (`docs/PHASE-3.md:105`). Fast charge is therefore not expected to be active, but only a USB-meter/current trace can prove that for a session.
 
 ### Hardware timers, end-of-charge and temperature
 
@@ -96,7 +96,7 @@ The gauge showed `status=Charging`, 96% capacity, 8.610 V pack and +32 to +41 mA
 
 ### USB left connected at 100%
 
-**Still unproven.** At about 98%, the gauge once showed a 95-104 mA top-up at 8.734-8.738 V, then zero current about 24 s later; two later windows also showed zero (`PHASE-3.md:101-108`). This fits charge termination or a top-up/recharge cycle, but no full charge was observed. The live read confirms hardware termination and a 12 h safety timer are enabled and gives a charge-voltage limit of 4.3625 V per cell (above the chip default 4.2 V and below the vendor normal 4.425 V, for a pack with 1311 cycles). Stock source requests `recharge_after_full` (`oplus6893_20817_charger.dtsi:136`), so a top-up/recharge cycle is expected; whether the enabled safety timer actually stops a full charge is not established. With NTC control disabled, nothing in the charger watches battery temperature; only the gauge reports it and Linux does nothing with it. No unattended-power claim is justified.
+**Still unproven.** At about 98%, the gauge once showed a 95-104 mA top-up at 8.734-8.738 V, then zero current about 24 s later; two later windows also showed zero (`docs/PHASE-3.md:101-108`). This fits charge termination or a top-up/recharge cycle, but no full charge was observed. The live read confirms hardware termination and a 12 h safety timer are enabled and gives a charge-voltage limit of 4.3625 V per cell (above the chip default 4.2 V and below the vendor normal 4.425 V, for a pack with 1311 cycles). Stock source requests `recharge_after_full` (`oplus6893_20817_charger.dtsi:136`), so a top-up/recharge cycle is expected; whether the enabled safety timer actually stops a full charge is not established. With NTC control disabled, nothing in the charger watches battery temperature; only the gauge reports it and Linux does nothing with it. No unattended-power claim is justified.
 
 # Part 2: options, smallest first
 

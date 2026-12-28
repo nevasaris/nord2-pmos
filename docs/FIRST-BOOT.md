@@ -22,7 +22,7 @@ Then verify the exact pair and the accepted fallback:
 sha256sum --check <<'EOF'
 f4631c0038af7b4a3c08c25df8d32cf347a03eccc50c34279f821d58fa31760c  boot.img
 9693d894a5fbad6b6f7d2e81cf9f9bd86605dada08b9d25355a2ee1762f5804a  oneplus-denniz.img
-d3fad26d2c30f2e9081a44ce5e74e2a4218d2577bb5d9a6519bebb503ec63839  ~/nord2-work/recovery-backup/recovery.img
+d3fad26d2c30f2e9081a44ce5e74e2a4218d2577bb5d9a6519bebb503ec63839  ~/Projects/oneplusnord2-5g/backup-from-twrp/recovery.img
 EOF
 python3 "$verifier" boot.img
 ```
@@ -80,7 +80,7 @@ If the client does not accept that reboot target, use the handset's boot menu to
 If recovery does not boot and you can return to **bootloader fastboot**, recheck the device and the TWRP checksum from step 1. Then restore **only** the backed-up recovery image:
 
 ```sh
-fastboot flash recovery ~/nord2-work/recovery-backup/recovery.img
+fastboot flash recovery ~/Projects/oneplusnord2-5g/backup-from-twrp/recovery.img
 fastboot reboot recovery
 ```
 

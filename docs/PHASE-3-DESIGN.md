@@ -10,7 +10,7 @@ Offline follow-up to [PHASE-3.md](PHASE-3.md), 2026-12-27. **Nothing here has be
 - **Fix:** restore the vendor sampling, then replace the "3 of 5 reads" check with one that separates *hot*, *not hot* and *unknown*. Keep mode 3. Do not turn the direct hardware reset back on yet.
 - **Next decision:** approve writing the LVTS patch and its offline tests. No device access is needed for that step.
 
-### Corrections to PHASE-3.md
+### Corrections to docs/PHASE-3.md
 
 - **Immediate registers reading `0000` are not evidence of a zero sample.** The driver runs these controllers in filtered mode and does not start immediate measurements. A zero sample is still plausible, for the reasons in section 2.
 - **Fix 4, a hardware reset for the CPU domain, was ranked too early.** Zero CPU-domain interrupts in 20.5 h still allows up to about one false reset every 7 h (95% bound). See section 2.6.
@@ -214,7 +214,7 @@ The project's own filter description confirms the meaning of `0x492` (code `010`
 | Unless `CONFIG_LVTS_DYNAMIC_ENABLE_REBOOT` is set, the vendor arms the direct hardware reset on every controller with no software check (`:2077–2107`). That option is not in `oplus6893_defconfig`, and its Kconfig default was not checked. Stock phones are not known to reboot every few minutes | Supports, if the option is off. Not measured here |
 | The vendor's zeros appeared in **filtered** readings, and its comment links them to hardware init | Against "the filter removes zeros". Zeros may also persist after init |
 | Only the GPU controller raised events, while all controllers share the same settings | Unexplained |
-| The dumps are taken after the interrupt; their hottest valid reading was 34.0 °C. PHASE-3.md does not record whether any filtered-register value was zero | No direct evidence of a zero at the comparator |
+| The dumps are taken after the interrupt; their hottest valid reading was 34.0 °C. docs/PHASE-3.md does not record whether any filtered-register value was zero | No direct evidence of a zero at the comparator |
 
 **Filtering alone is not a safe fix.** The filter sorts four raw samples, drops the lowest and highest, and averages the middle two. The conversion is linear (PORT `lvts_raw_to_temp`), so the result is the average of two temperatures. Zero is the lowest raw value and calibration words are above every valid one:
 
@@ -336,7 +336,7 @@ Case 1 has only two snapshots per event, so it checks classification, not full t
 
 ### 2.8 Validation gates
 
-Each gate needs separate approval. PHASE-3.md stop criteria apply throughout, including the 60 °C SoC limit before cooling is proven.
+Each gate needs separate approval. docs/PHASE-3.md stop criteria apply throughout, including the 60 °C SoC limit before cooling is proven.
 
 | Gate | Activity | Pass | Stop |
 | --- | --- | --- | --- |

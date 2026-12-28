@@ -85,7 +85,7 @@ Kept for a phone that still has R6. Someone should be with the phone. Stop limit
    ```
    This rewrites `/boot/boot.img` on `userdata`. It never writes `recovery`. If `/etc/denniz/mobile.conf.apk-new` appears, keep your own file.
 3. Restart as described above. Touch must still be off: `lsmod | grep edt` prints nothing.
-4. Test touch only as described in TOUCHSCREEN.md section 10, not with the installed driver. R7's driver stays inserted and publishes a touch device even when the chip ID is wrong.
+4. Test touch only as described in docs/TOUCHSCREEN.md section 10, not with the installed driver. R7's driver stays inserted and publishes a touch device even when the chip ID is wrong.
 5. `denniz-ui start` uses the renderer already set. For the GPU: `denniz-ui renderer gpu`. An earlier passed `denniz-gpu test` still counts.
 
 If touch misbehaves, run `denniz-touch disable` and restart. Do not unload or reload the driver.
@@ -106,13 +106,13 @@ R6's `denniz-touch` has the wrong bus path and its driver gives false touches, s
 
 ## Flashing instead
 
-Only for a phone without a working R6. **It replaces `userdata`: all data on the phone is lost, and there is no backup of it.** Flash both files of the pair with FIRST-BOOT.md, then follow R6-MOBILE.md section 5. The R6 pair and the r3 pair (`build-host.example.invalid:~/nord2-work/rollback-r3-on-phone`) are unchanged and match their checksums.
+Only for a phone without a working R6. **It replaces `userdata`: all data on the phone is lost, and there is no backup of it.** Flash both files of the pair with docs/FIRST-BOOT.md, then follow docs/R6-MOBILE.md section 5. The R6 pair and the r3 pair (`build-host.example.invalid:~/nord2-work/rollback-r3-on-phone`) are unchanged and match their checksums.
 
 ## Not proven
 
 What is still open on the phone's present system is in [R8-MOBILE.md](R8-MOBILE.md). For R7:
 
-- Touch with R7 as installed. With the bus divider set by a test module, chip IDs, burst reads and two taps were right in one start (TOUCHSCREEN.md section 10). R8 has the permanent fix and passed in four starts.
+- Touch with R7 as installed. With the bus divider set by a test module, chip IDs, burst reads and two taps were right in one start (docs/TOUCHSCREEN.md section 10). R8 has the permanent fix and passed in four starts.
 - GPU sessions longer than 60 s, and heat under longer load. Do not leave it unattended.
 - All audio on the phone. PipeWire and WirePlumber are installed as in R6; the internal speaker and microphone are unsupported.
 

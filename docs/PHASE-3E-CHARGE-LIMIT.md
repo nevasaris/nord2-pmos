@@ -1,6 +1,6 @@
 # Phase 3E: limiting-only MP2650 charge control
 
-Offline change and phone test plan after the R9 register read in `PHASE-3D-COOLING-CHARGING.md`. **The phone was not contacted.** Nothing was built as an image, installed, flashed, or rebooted; no full kernel build was started. The supervised phone plan below requires separate owner approval and the `make verify` step required by `AGENTS.md`.
+Offline change and phone test plan after the R9 register read in `docs/PHASE-3D-COOLING-CHARGING.md`. **The phone was not contacted.** Nothing was built as an image, installed, flashed, or rebooted; no full kernel build was started. The supervised phone plan below requires separate owner approval and the `make verify` step required by `AGENTS.md`.
 
 ## Change
 

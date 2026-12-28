@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode /sys/kernel/lvts_boot_a/data of the "Boot A" driver (PHASE-3B-SENSORS.md section 6).
+"""Decode /sys/kernel/lvts_boot_a/data of the "Boot A" driver (docs/PHASE-3B-SENSORS.md section 6).
 
     parse_boot_a.py DATA          report
     parse_boot_a.py --json DATA   the same as JSON

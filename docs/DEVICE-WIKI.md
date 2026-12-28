@@ -87,7 +87,7 @@ The local test unit was already unlocked on OxygenOS 11 A.20. The [Nura device p
 
 ## Installing
 
-**No validated installation procedure yet.** The [first-boot runbook](FIRST-BOOT.md) is a supervised test for this handset, not a general install guide. It uses `recovery` for the boot image and `userdata` for root, erases all Android user data, and accepts backed-up TWRP as the fallback. There is no verified stock restore. See the [local build instructions](README.md#build-on-108010) to reproduce the images.
+**No validated installation procedure yet.** The [first-boot runbook](FIRST-BOOT.md) is a supervised test for this handset, not a general install guide. It uses `recovery` for the boot image and `userdata` for root, erases all Android user data, and accepts backed-up TWRP as the fallback. There is no verified stock restore. See the [local build instructions](../README.md#build-on-108010) to reproduce the images.
 
 ## Known issues
 
@@ -99,7 +99,7 @@ The local test unit was already unlocked on OxygenOS 11 A.20. The [Nura device p
 ## See also
 
 - [OnePlus Nord 2 5G on the Nura wiki][official-device] — model specifications and stock bootloader notes.
-- [Local port repository](README.md) — package sources, build host, and validation procedure.
+- [Local port repository](../README.md) — package sources, build host, and validation procedure.
 - `STATUS.md` and `HANDOVER.md` in the separate trial directory — per-build evidence and earlier results.
 
 [official-device]: https://wiki.nura.eco/wiki/OnePlus_Nord_2_5G_(oneplus-denniz)

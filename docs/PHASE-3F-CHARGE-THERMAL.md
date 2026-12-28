@@ -27,7 +27,7 @@ Recorded R10 logs: 18 zones = `battery-thermal` (type `bq28z610-0`, gauge temper
 | Battery | `40000` mC / `3000` mC | `37000` mC | Below the `42000` mC test stop limit and `45000` mC vendor normal-charge boundary |
 | SoC (all 17 LVTS zones) | `55000` mC / `5000` mC | `50000` mC | Below the `60000` mC test stop limit, `75000` mC CPU passive trip, `115000` mC hot trip and `117000` mC hardware reset |
 
-Battery safe charging range from the stock source (`PHASE-3D-COOLING-CHARGING.md`): full rate `16-45 C`, reduced rate `45-53 C`, software stop above `53 C`. This policy only inhibits on high temperature; charging below `16 C` is still outside the safe range and is not covered. A capacity/"full enough" ceiling is not added here; the charger's own termination and 12 h timer remain as before and are unproven.
+Battery safe charging range from the stock source (`docs/PHASE-3D-COOLING-CHARGING.md`): full rate `16-45 C`, reduced rate `45-53 C`, software stop above `53 C`. This policy only inhibits on high temperature; charging below `16 C` is still outside the safe range and is not covered. A capacity/"full enough" ceiling is not added here; the charger's own termination and 12 h timer remain as before and are unproven.
 
 ## Offline checks done
 
@@ -93,7 +93,7 @@ Pass: `cur_state` returns to `0` after the releasing zone is below `50 C` (SoC) 
 
 ### 4. Restore and close
 
-After the session, leave the phone below the limits with `mp2650-charge/cur_state=0`, `charge_behaviour=auto`, `0x08=0x16` and the gauge charging; or unplug USB. To roll back, use the R10 package/recovery route from `PHONE-TEST-CHECKLIST.md` section 8e. `make verify` and the R10 rollback on this unit remain prerequisites before touching the phone.
+After the session, leave the phone below the limits with `mp2650-charge/cur_state=0`, `charge_behaviour=auto`, `0x08=0x16` and the gauge charging; or unplug USB. To roll back, use the R10 package/recovery route from `docs/PHONE-TEST-CHECKLIST.md` section 8e. `make verify` and the R10 rollback on this unit remain prerequisites before touching the phone.
 
 ## Unproven and risks
 

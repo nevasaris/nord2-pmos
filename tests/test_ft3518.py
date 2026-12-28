@@ -1,4 +1,4 @@
-"""Offline tests of the FT3518 packet reader (TOUCHSCREEN.md section 8).
+"""Offline tests of the FT3518 packet reader (docs/TOUCHSCREEN.md section 8).
 
 The code under test is cut out of the pinned driver after applying the packaged patches, and runs on a
 simulated chip and input device (tests/touch/harness.c).

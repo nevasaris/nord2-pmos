@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Is the touch bus of the OnePlus Nord 2 five times too fast? (TOUCHSCREEN.md section 10)
+ * Is the touch bus of the OnePlus Nord 2 five times too fast? (docs/TOUCHSCREEN.md section 10)
  *
  * The board tree says clock-div = <5>. The OnePlus driver writes that divider into CLOCK_DIV; i2c-mt65xx takes
  * it for a fixed one and writes 0. This module times the transfers on i2c0 and, with div=5, writes the OnePlus

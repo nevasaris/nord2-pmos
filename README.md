@@ -5,12 +5,12 @@ Target: unlocked DN2103 (`denniz`) on the tested OxygenOS 11 A.20 bootloader. Th
 ## Packages
 
 - `device/testing/linux-oneplus-denniz`: MT6891-Mainline `b47fa6cd6f7c`, with the exact source changes from the 25-patch trial at `eef0384d9c17` consolidated into `denniz.patch`. Uses the trial's `denniz_defconfig`; package builds will have their own kernel release and matching modules.
-- `device/testing/device-oneplus-denniz`: standard initramfs, kernel arguments, and Android v2 image generation. The LK-facing DT table and recovery DTBO are separate from the Denniz DT built into `Image.gz`. The two checksum-pinned donor files are intentionally not tracked. Version 0.2 also autoloads the fastboot handoff module (see [FASTBOOT-HANDOFF.md](FASTBOOT-HANDOFF.md)), sets `lvts_thermal hw_reset_mode=3` by default, and pulls in `systemd-logind`. No debug ramdisk or SSH keys are shipped.
+- `device/testing/device-oneplus-denniz`: standard initramfs, kernel arguments, and Android v2 image generation. The LK-facing DT table and recovery DTBO are separate from the Denniz DT built into `Image.gz`. The two checksum-pinned donor files are intentionally not tracked. Version 0.2 also autoloads the fastboot handoff module (see [FASTBOOT-HANDOFF.md](docs/FASTBOOT-HANDOFF.md)), sets `lvts_thermal hw_reset_mode=3` by default, and pulls in `systemd-logind`. No debug ramdisk or SSH keys are shipped.
 - `device/testing/firmware-oneplus-denniz-private`: **local only.** Wi-Fi/BT firmware plus this handset's Wi-Fi calibration and Bluetooth address, from its own vendor/nvdata backup. The blobs are gitignored and staged only on the build host; never publish the package.
 
 ## Experimental mobile image (R6 to R8)
 
-[R6-MOBILE.md](R6-MOBILE.md) describes a separate image with touch, a mobile shell on the Mali-G77 and audio over Bluetooth or USB. It uses only the upper 70% of this handset's damaged panel. It runs on the phone, since upgraded to [R8](R8-MOBILE.md): touch works and loads at boot, and Phosh with software drawing was used by touch for about 3 minutes. Longer sessions and the GPU on R8 are untested, and the phone must not run unattended. It has its own build directory and outputs.
+[R6-MOBILE.md](docs/R6-MOBILE.md) describes a separate image with touch, a mobile shell on the Mali-G77 and audio over Bluetooth or USB. It uses only the upper 70% of this handset's damaged panel. It runs on the phone, since upgraded to [R8](docs/R8-MOBILE.md): touch works and loads at boot, and Phosh with software drawing was used by touch for about 3 minutes. Longer sessions and the GPU on R8 are untested, and the phone must not run unattended. It has its own build directory and outputs.
 
 ## Build on `build-host.example.invalid`
 

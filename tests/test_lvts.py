@@ -1,4 +1,4 @@
-"""Offline tests of the MT6893 LVTS patch (gate L0 of PHASE-3-DESIGN.md).
+"""Offline tests of the MT6893 LVTS patch (gate L0 of docs/PHASE-3-DESIGN.md).
 
 The code under test is taken from the packaged patches. The whole driver runs
 against simulated hardware. lvts/lvts_thermal.base.c is the unmodified driver of

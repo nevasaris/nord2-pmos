@@ -27,7 +27,7 @@ Nord 2 build pipeline
 
 First setup:
   make bootstrap      Provision pipeline checkout/config/work dir on the build host
-  make doctor         Read-only local + host checks; see BUILDING.md for each failure
+  make doctor         Read-only local + host checks; see docs/BUILD-PIPELINE.md for each failure
   make check          Validate local recipes and SHA-512 entries; no network
 
 Planning and building:

@@ -33,7 +33,7 @@ Read-only assessment of one DN2103 on 2026-12-27, about 06:49–06:55 UTC (host 
 | Stage 3 | Armed on both domains at 117 °C, about 28 s into the boot log |
 | Kernel watchdog | Enabled, 31 s. systemd `RuntimeWatchdogUSec=0` |
 
-`README.md` and `NOTWIKIPAGE.md` still say LVTS is not loaded by default. That is out of date for this install.
+`README.md` and `docs/DEVICE-WIKI.md` still say LVTS is not loaded by default. That is out of date for this install.
 
 ### Finding T1: no action before 117 °C
 

@@ -31,7 +31,7 @@ Why: [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10.
 
 ## What R8 showed on the phone (2026-12-28)
 
-Raw excerpts: `tests/touch/trial-r8.txt`. The full logs are not in the repo, because they contain private data.
+Raw excerpts: `data/records/trial-r8.txt`. The full logs are not in the repo, because they contain private data.
 
 ### Install and flash
 
@@ -301,7 +301,7 @@ Copy `/run/user/<uid>/*.png` to the PC, then delete them on the phone. Everythin
    cp /root/nord2-example-36 /etc/apk/world    # drop the version pins
    sync
    ```
-2. Enter fastboot and check the device as in PHONE-TEST-CHECKLIST.md step 3. Then put back what `recovery` held before, the R6 kernel, which also runs the R7 modules:
+2. Enter fastboot and check the device as in docs/PHONE-TEST-CHECKLIST.md step 3. Then put back what `recovery` held before, the R6 kernel, which also runs the R7 modules:
    ```sh
    fastboot flash recovery ~/nord2-work/denniz-r6-flash-7TCIUvfL/boot.img
    fastboot reboot recovery

@@ -1,4 +1,4 @@
-"""Offline evidence that the touch bus runs about five times too fast, and tests of the check (TOUCHSCREEN.md section 10)."""
+"""Offline evidence that the touch bus runs about five times too fast, and tests of the check (docs/TOUCHSCREEN.md section 10)."""
 
 from __future__ import annotations
 

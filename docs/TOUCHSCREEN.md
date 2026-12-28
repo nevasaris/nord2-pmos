@@ -53,7 +53,7 @@ Short file names used below:
 
 | Step | Evidence | |
 | --- | --- | --- |
-| DN2103 is project **20831** | PHASE-3-DESIGN.md section 1.1 (two related community trees) | [V], community only |
+| DN2103 is project **20831** | docs/PHASE-3-DESIGN.md section 1.1 (two related community trees) | [V], community only |
 | 20831 uses the 20817 board files | OP-R `oplus6893/20817/common/20817_common.dtsi:18` | [V] |
 | That board includes `touch.dtsi` | OP-R `oplus6893_20817.dts:34` | [V] |
 | `touch.dtsi` names one chip: `chip-name = "FT3518"`, for projects `<20817 20827 20831>` | `touch.dtsi:6,33` | [V] |
@@ -383,8 +383,8 @@ If the display changes, the log floods or SSH stalls, **reboot**; the module sta
 
 #### 3f. Return to the present image
 
-1. Enter bootloader fastboot: `systemctl reboot --force --reboot-argument=bootloader` if Nura runs (FASTBOOT-HANDOFF.md), otherwise the phone's boot menu.
-2. Confirm the device as in FIRST-BOOT.md, and check the backup's SHA-256.
+1. Enter bootloader fastboot: `systemctl reboot --force --reboot-argument=bootloader` if Nura runs (docs/FASTBOOT-HANDOFF.md), otherwise the phone's boot menu.
+2. Confirm the device as in docs/FIRST-BOOT.md, and check the backup's SHA-256.
 3. `fastboot flash recovery recovery-before-touch.img`, then start recovery.
 
 `userdata` is not touched, so the root filesystem and installed modules stay as they are. If the backup should fail, the known fallback is the saved TWRP image, which does not start Nura.
@@ -407,7 +407,7 @@ Use `evtest`. Proof of success:
 
 Remove `denniz-touch-test.conf`, add `denniz-touch.patch` to `APKBUILD` after `denniz-volume-keys.patch`, and check a cold boot. Test suspend separately.
 
-**Packaging note:** r4 contains the LVTS change that failed gate L2 (PHASE-3A.md). Any image for the phone must use the r3 thermal driver, so do not simply add this patch to the current r4 recipe.
+**Packaging note:** r4 contains the LVTS change that failed gate L2 (docs/PHASE-3A.md). Any image for the phone must use the r3 thermal driver, so do not simply add this patch to the current r4 recipe.
 
 Send the FT3518 board node upstream only when a proper denniz device tree exists.
 
@@ -415,7 +415,7 @@ Send the FT3518 board node upstream only when a proper denniz device tree exists
 
 | File | What to read | Value |
 | --- | --- | --- |
-| `~/nord2-work/recovery-backup/recovery.img` (private; **not opened**) | The touch node in its recovery device-tree overlay | Low. It is the installed TWRP, so it shows what that build expects, not what chip is fitted |
+| `~/Projects/oneplusnord2-5g/backup-from-twrp/recovery.img` (private; **not opened**) | The touch node in its recovery device-tree overlay | Low. It is the installed TWRP, so it shows what that build expects, not what chip is fitted |
 
 **No backup file can replace step 3.** If Android is ever booted again, `getprop ro.boot.prjname` would confirm project 20831, and its kernel log would contain `read chip id:0x5452`.
 
@@ -425,11 +425,11 @@ Send the FT3518 board node upstream only when a proper denniz device tree exists
 
 | Area | State | Verdict |
 | --- | --- | --- |
-| **GPU rendering** | Panfrost is built in with an MT6893 entry (PORT `:6442`; BASE `panfrost_drv.c:1194`) and exposed a render node (NOTWIKIPAGE.md:53). Rendering is untested | Test early, after the GPU temperature protection work. PHASE-3.md:150 requires that before any GPU load |
+| **GPU rendering** | Panfrost is built in with an MT6893 entry (PORT `:6442`; BASE `panfrost_drv.c:1194`) and exposed a render node (docs/DEVICE-WIKI.md:53). Rendering is untested | Test early, after the GPU temperature protection work. docs/PHASE-3.md:150 requires that before any GPU load |
 | **Showing the picture** | The display is `simpledrm`; the GPU is a separate device. Catacomb opens one device for both (`src/udev.rs:395–398` at `LOCAL-ARTIFACT-DIGEST`). Current Mesa tries its `kmsro` bridge as a fallback for display-only devices and supports Panfrost there | [I] Likely to work, not proven. Software rendering is the fallback and would be slow |
 | **Refresh rate** | The panel updates only when `denniz-lkfb` pushes a frame, **2 Hz by default**, 60 at most (PORT `:8009–8040`) | **Blocks usable touch.** Raise `denniz_lkfb.hz`; measure CPU, heat and tearing. A real display driver is the proper fix |
 | **Brightness and screen off** | No panel driver, so no brightness control and no true "off" | Black screen at best. OLED wear is a concern |
-| **Suspend** | Never tried (PHASE-3.md:130). Catacomb's default setup **suspends after 210 s** (PMA `initrc`, `swayidle`) | Disable that line first. Nothing can restart the panel after a failed resume |
+| **Suspend** | Never tried (docs/PHASE-3.md:130). Catacomb's default setup **suspends after 210 s** (PMA `initrc`, `swayidle`) | Disable that line first. Nothing can restart the panel after a failed resume |
 | **systemd or elogind** | The package lists `elogind` and `polkit-elogind` (PMA `main/postmarketos-ui-catacomb/APKBUILD:16,20`), but `systemd-logind` provides `elogind` (`extra-repos/systemd/systemd/APKBUILD:478`), the systemd build of `polkit` provides `polkit-elogind` (`extra-repos/systemd/polkit/APKBUILD:76`), and the package declares `pmb:support-systemd` (`:62`) | **No conflict expected.** [I] Check the dependency result with a dry-run install |
 | **Damaged bottom rows** | Catacomb's gesture bar is at the bottom of the screen (`src/output.rs`, 15 px at scale 1) | Likely to hit the damaged area. Catacomb has a "deadzone" setting that can move the usable bottom edge up |
 
@@ -498,7 +498,7 @@ It was not loaded anywhere. The R6 image was not changed.
 
 ### One-boot test (needs approval; someone with the phone)
 
-**Superseded by section 9.** Where this says reboot, restart through fastboot (R7-MOBILE.md).
+**Superseded by section 9.** Where this says reboot, restart through fastboot (docs/R7-MOBILE.md).
 
 Nothing is installed: the module lies in `/run` and is gone after a reboot. Do **not** run `denniz-touch enable`, and do not unload a loaded driver.
 
@@ -595,7 +595,7 @@ The bad start appeared in two of three probes. **Ask for five good starts out of
 
 Before every start: phone cool, SSH works, shell off, touch autostart off.
 
-1. **Start the phone fresh.** Three times through fastboot (R7-MOBILE.md, "Restarting this phone"), and twice after `sudo poweroff`, one minute off, then **Recovery** in the boot menu. Whether `poweroff` really cuts power here is not proven; note what you see.
+1. **Start the phone fresh.** Three times through fastboot (docs/R7-MOBILE.md, "Restarting this phone"), and twice after `sudo poweroff`, one minute off, then **Recovery** in the boot menu. Whether `poweroff` really cuts power here is not proven; note what you see.
 2. **Copy the directory to `/run/touch-try`** on the phone. Nothing in `/run` survives a restart.
 3. **Probe once:**
    ```sh
@@ -672,7 +672,7 @@ The original `tools/i2c0-diag/denniz_i2c0_diag.c` wrote the OnePlus value to `CL
 
 **Needs approval; someone with the phone. One start, one probe.** Phone cool, SSH works, shell and touch autostart off.
 
-1. Start fresh through fastboot (R7-MOBILE.md, "Restarting this phone"). Copy the directory to `/run/touch-i2c`.
+1. Start fresh through fastboot (docs/R7-MOBILE.md, "Restarting this phone"). Copy the directory to `/run/touch-i2c`.
 2. ```sh
    cd /run/touch-i2c
    sudo sh try.sh check       # must end with PASS
@@ -714,7 +714,7 @@ With someone at the phone, use two fresh starts and the stop limits above. Copy 
 
 ### Supervised R7 result
 
-Two fresh starts on 2026-12-28, one probe each, same modules. Raw output: `tests/touch/trial-r7-clock.txt`. Times are elapsed driver times including overhead, **not direct SCL measurements**.
+Two fresh starts on 2026-12-28, one probe each, same modules. Raw output: `data/records/trial-r7-clock.txt`. Times are elapsed driver times including overhead, **not direct SCL measurements**.
 
 | | Start A | Start B |
 | --- | --- | --- |
@@ -738,7 +738,7 @@ Two fresh starts on 2026-12-28, one probe each, same modules. Raw output: `tests
 
 ### Supervised R8 result
 
-Four starts on 2026-12-28 with the installed driver and no test module. Raw excerpts: `tests/touch/trial-r8.txt`. All values: [R8-MOBILE.md](R8-MOBILE.md).
+Four starts on 2026-12-28 with the installed driver and no test module. Raw excerpts: `data/records/trial-r8.txt`. All values: [R8-MOBILE.md](R8-MOBILE.md).
 
 | | Result |
 | --- | --- |

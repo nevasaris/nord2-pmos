@@ -241,8 +241,8 @@ the simulation cannot model `rmmod` or sysfs unbind.
 - `tests/lvts/sim.h`, `tests/lvts/logic_test.c`, `tests/lvts/driver_test.c`, `tests/test_lvts.py`
   — adapted for the new decision code and vendor writes.
 - `.gitattributes` — skip whitespace checks on `*.patch` (their diff context lines).
-- `PHASE-3A.md` — L2 outcome noted (consistency).
-- `PHASE-3C-FIX.md` — this document.
+- `docs/PHASE-3A.md` — L2 outcome noted (consistency).
+- `docs/PHASE-3C-FIX.md` — this document.
 
 ## build-host.example.invalid arm64 build
 

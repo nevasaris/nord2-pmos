@@ -1,4 +1,4 @@
-"""Offline tests of the R6 mobile image: usable panel area, safety tools and packaging (R6-MOBILE.md)."""
+"""Offline tests of the R6 mobile image: usable panel area, safety tools and packaging (docs/R6-MOBILE.md)."""
 
 from __future__ import annotations
 

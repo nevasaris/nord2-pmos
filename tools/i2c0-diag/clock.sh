@@ -1,5 +1,5 @@
 #!/bin/sh
-# Touch bus speed check on a phone running R7 (TOUCHSCREEN.md section 10). Installs nothing.
+# Touch bus speed check on a phone running R7 (docs/TOUCHSCREEN.md section 10). Installs nothing.
 #   sudo sh clock.sh look    read the controller's setup, change nothing, unload again
 #   sudo sh clock.sh time    record a baseline without changing the divider. Then: sh try.sh probe
 #   sudo sh clock.sh apply   set CLOCK_DIV to 0x0004 until the next restart. Then: sh try.sh probe
