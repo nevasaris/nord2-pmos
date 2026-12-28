@@ -23,6 +23,8 @@ u64 sim_us;
 char sim_log[1 << 20];
 static size_t log_len;
 int sim_spinlocks, sim_clk, system_highpri_wq;
+struct notifier_block *sim_pm;
+int sim_pin_count;
 
 #define DIE(...) do { printf("FAIL " __VA_ARGS__); puts(""); fflush(stdout); _exit(1); } while (0)
 
@@ -152,6 +154,12 @@ static model_fn model;
 static u32 raw(int temp) { return 0x10000 | (u32)((GOLDEN * 500 + 250460LL - temp) * 16384 / 250460); }
 static u32 cal(int s) { return 0x10000 | (s & 1 ? 0x8960 : 0x8a93); }
 
+/* sees every register access; domain -1: TOPRGU */
+static void (*on_access)(bool write, int dom, int off, u32 value);
+/* the simulation's own hooks for tests that emulate behavior it does not model */
+static u32 (*on_read_value)(int dom, int off, u32 value);
+static u32 (*on_rdata)(int dom, int ctrl, int sensor, u32 value);
+
 static int locate(const void *addr, int *off)
 {
 	int d;
@@ -174,23 +182,42 @@ u32 readl(const void *addr)
 {
 	int off, d = locate(addr, &off), r;
 
-	if (d < 0)
-		return *(const u32 *)addr;
+	if (on_access)
+		on_access(false, d, d < 0 ? (int)((const char *)addr - (const char *)rgu) : off, 0);
+	if (d < 0) {
+		u32 v = *(const u32 *)addr;
+		int rgu_off = (int)((const char *)addr - (const char *)rgu);
+
+		return on_read_value ? on_read_value(-1, rgu_off, v) : v;
+	}
 	check_access(d, off);
 	r = off & 0xff;
-	if (r == 0x4c)
-		return BIT(7);
+	if (r == 0x4c) {
+		u32 id = BIT(7) | (0x81 + (d ? 3 : 0) + (off >> 8));
+
+		return on_read_value ? on_read_value(d, off, id) : id;
+	}
 	if (r >= 0x90 && r <= 0x9c)
 		return model(d, off >> 8, (r - 0x90) / 4);
 	if (r >= 0xa0 && r <= 0xac)
 		return tracing ? model(d, off >> 8, (r - 0xa0) / 4) : 0;
-	return regs[d][off / 4];
+	if (r >= 0xb0 && r <= 0xbc && on_rdata)
+		return on_rdata(d, off >> 8, (r - 0xb0) / 4, regs[d][off / 4]);
+	if (r == 0x50 && !on_read_value)
+		/* device command: the block clears DEVICE_ACCESS_START (24) and the
+		 * counting status (25) once the access is done; the driver's udelay
+		 * before the poll already covers the latency. Fault injection hooks
+		 * (on_read_value) see the raw written word instead. */
+		return regs[d][off / 4] & ~(BIT(24) | BIT(25));
+	return on_read_value ? on_read_value(d, off, regs[d][off / 4]) : regs[d][off / 4];
 }
 
 void writel(u32 value, void *addr)
 {
 	int off, d = locate(addr, &off);
 
+	if (on_access)
+		on_access(true, d, d < 0 ? (int)((char *)addr - (char *)rgu) : off, value);
 	if (d < 0) {
 		*(u32 *)addr = value;
 		if (rgu[0x30 / 4] & BIT(18))
@@ -313,20 +340,54 @@ int of_property_read_u32(struct device_node *np, const char *name, u32 *v)
 	return 0;
 }
 
+static u32 sim_efuse_words[22];	/* optional replacement, low 24 bits per sensor as built below */
+static bool sim_efuse_replace;
+static u32 sim_efuse_top[22];
+
 u8 *sim_efuse(size_t *len)
 {
 	u8 *e = calloc(1, 0x58);
+	u32 w;
 	int i;
 
-	/* one calibration word every four bytes; golden temperature in byte 3 (MT6893) */
+	if (sim_efuse_replace) {
+		for (i = 0; i < 22; i++) {
+			w = sim_efuse_words[i] | (sim_efuse_top[i] << 24);
+
+			e[4 * i] = w;
+			e[4 * i + 1] = w >> 8;
+			e[4 * i + 2] = w >> 16;
+			e[4 * i + 3] = w >> 24;
+		}
+		*len = 0x58;
+		return e;
+	}
+
+	/* sensor calibration: one 24-bit fuse R every four bytes, byte 3 holds
+	 * the golden temperature; the top bytes of words 1..18 are the RC
+	 * references, laid out the way mt6893_rc_ref() reads them */
 	for (i = 0; i + 2 < 0x58; i += 4) {
 		u32 w = cal(i / 4 + 1);
 
 		e[i] = w & 0xff;
 		e[i + 1] = w >> 8 & 0xff;
-		e[i + 3] = GOLDEN;
+		/* e[i + 2] stays 0: the fuse R fits in 16 bits (25000..45000) */
 	}
-	e[0] = GOLDEN;
+	e[3] = GOLDEN;
+	/* vendor-default RC reference 0x000abe = 2750 for every controller */
+	for (i = 0; i < 7; i++) {
+		if (!i) {
+			e[84] = 0xbe;
+			e[85] = 0x0a;
+			e[86] = 0x00;
+		} else {
+			unsigned int high = 4 * (3 * i - 2) + 3;
+
+			e[high] = 0x00;
+			e[high + 4] = 0x0a;
+			e[high + 8] = 0xbe;
+		}
+	}
 	*len = 0x58;
 	return e;
 }
@@ -419,6 +480,17 @@ static bool dead_gpu, zero_gpu, novalid_gpu, bursty;
 static int snapshot[4];	/* original GPU0, GPU1 values, now and 1 ms later */
 static u64 snapshot_at;
 
+/* the calibration word the hardware echoes back: the fuse R in the old
+ * auto-RCK setup, the programmed EDATA word after the manual-RCK fix */
+static u32 echo_word(int d, int c, int s)
+{
+#ifdef OLD
+	return ctrl(d, c)->calibration[s];
+#else
+	return ctrl(d, c)->edata[s];
+#endif
+}
+
 static u32 gpu_model(int d, int c, int s)
 {
 	int t = GPU(d, c) && (only_sensor < 0 || only_sensor == s) ? gpu_temp : all_temp;
@@ -432,18 +504,18 @@ static u32 gpu_model(int d, int c, int s)
 		if (novalid_gpu)
 			return raw(t) & 0xffff;
 		if (dead_gpu)
-			return ctrl(1, 1)->calibration[s] | 0x10000;
+			return echo_word(d, c, s) | 0x10000;
 		if (bursty) {
 			if (sim_us >= good_until) {
 				bad_until = sim_us + rand() % 500001;
 				good_until = bad_until + 1000 + rand() % 400000;
 			}
 			if (sim_us < bad_until)
-				return ctrl(1, 1)->calibration[s] | 0x10000;
+				return echo_word(d, c, s) | 0x10000;
 		}
 	}
 	if (rand() % 100 < bad_percent && pdev[d].dev.drvdata)
-		return ctrl(d, c)->calibration[s] | 0x10000;
+		return echo_word(d, c, s) | 0x10000;
 	return raw(t);
 }
 
@@ -472,14 +544,420 @@ static bool registers(void)
 	boot();
 	for (d = 0; d < DOMS; d++)
 		for (c = 0; c < (d ? 4 : 3); c++) {
-			EXPECT(REG(d, c, 0x38) == 0x492);
-			EXPECT(REG(d, c, 0x04) == 0x10000c);
+			EXPECT(REG(d, c, 0x38) == 0);		/* single sample: no four-sample filter */
+			EXPECT(REG(d, c, 0x04) == 0x10000c);	/* vendor periodic timing */
 			EXPECT(REG(d, c, 0x08) == 0x10001);
+			EXPECT(REG(d, c, 0x40) == 0x13121110);
+			EXPECT(REG(d, c, 0x48) == 0x300);
+			EXPECT((REG(d, c, 0x00) & 0xf) == (d ? (c == 3 ? 0x7 : 0x3) : (c == 2 ? 0xf : 0x3)));
 		}
 	EXPECT(hw_reset_mode == 3);
 	run_ms(15000);
 	EXPECT(healthy());
 	EXPECT(!(rgu[0x30 / 4] & BIT(18)));
+	return true;
+}
+
+/* the CONFIG command stream of AP ctrl1 (two sensors) must be exactly the vendor sequence */
+static u32 config_writes[256];
+static int n_config_writes;
+static void record_config(bool write, int dom, int off, u32 value)
+{
+	if (write && dom == 1 && (off & 0xff) == 0x50 && (off >> 8) == 1)
+		config_writes[n_config_writes++] = value;
+}
+
+static bool vendor_writes(void)
+{
+	static const u32 expect[] = {
+		0x8103ffff, 0x8502fc55,
+		0x81030300, 0x81030420, 0x81030500, 0x81030ac4, 0x81030c7c, 0x8103098d,
+		0x810308f5, 0x810308fc, 0x810308f5, 0x810307a6, 0x81030e00,
+		0x81030d00, 0x81030678, 0x810307a6, 0x810308f5, 0x810308fc, 0x810308f5, 0x81030302, 0x81020000, 0x810308f1,
+		0x81030d01, 0x81030678, 0x810307a6, 0x810308f5, 0x810308fc, 0x810308f5, 0x81030302, 0x81020000, 0x810308f1,
+		0x81030d10, 0x810306b8,
+	};
+	int i;
+
+	n_config_writes = 0;
+	on_access = record_config;
+	boot();
+	on_access = NULL;
+	EXPECT(n_config_writes == (int)ARRAY_SIZE(expect));
+	for (i = 0; i < (int)ARRAY_SIZE(expect) && i < n_config_writes; i++)
+		EXPECT(config_writes[i] == expect[i]);
+	run_ms(15000);
+	EXPECT(healthy());
+	return true;
+}
+
+/* a wrong device ID on AP ctrl1 aborts that controller, not the others */
+static u32 bad_id(int dom, int off, u32 value)
+{
+	int r = off & 0xff;
+
+	if (dom == 1 && r == 0x4c && (off >> 8) == 1)
+		return BIT(7) | 0x99;
+	if (r == 0x50)
+		return value & ~(BIT(24) | BIT(25));
+	return value;
+}
+static bool abort_bad_id(void)
+{
+	on_read_value = bad_id;
+	boot();
+	on_read_value = NULL;
+	run_ms(15000);
+	EXPECT(ctrl(1, 1)->setup_failed && !ctrl(1, 1)->hwp_armed && !ctrl(1, 0)->setup_failed);
+	EXPECT(ctrl(0, 0)->hwp_armed && ctrl(1, 0)->hwp_armed);
+	EXPECT(!restart_at && !bad_access);
+	return true;
+}
+
+/* a bogus RC reference (outside the diagnostic range) aborts on "fuses" */
+static bool abort_bad_rc(void)
+{
+	int i;
+
+	sim_efuse_replace = true;
+	for (i = 0; i < 22; i++) {
+		sim_efuse_words[i] = 0x8a93;
+		sim_efuse_top[i] = 0;
+	}
+	sim_efuse_top[0] = GOLDEN;	/* golden temp in word 0 */
+	sim_efuse_words[21] = 0x000abe;	/* controller 0 RC: bytes 84..86 */
+	for (i = 1; i < 7; i++) {
+		unsigned int n = 3 * i - 2;
+
+		sim_efuse_top[n] = 0x00;
+		sim_efuse_top[n + 1] = 0x0a;
+		sim_efuse_top[n + 2] = 0xbe;
+	}
+	/* corrupt controller 4's RC reference: 0xffffff, out of range */
+	sim_efuse_top[10] = sim_efuse_top[11] = sim_efuse_top[12] = 0xff;
+	boot();
+	run_ms(15000);
+	EXPECT(ctrl(1, 1)->setup_failed && logged("failed at fuses") >= 1);
+	EXPECT(ctrl(1, 0)->hwp_armed);
+	EXPECT(!restart_at);
+	sim_efuse_replace = false;
+	return true;
+}
+
+/* a controller that returns only manual EDATA echoes (hot-looking, ~189 C) must not restart */
+static bool manual_echo_trap(void)
+{
+	int i;
+
+	boot();
+	run_ms(15000);
+	for (i = 0; i < 20; i++) {
+		dead_gpu = true;	/* gpu_model returns edata[s] | 0x10000 */
+		event(1, 1);
+		run_ms(8000);
+		EXPECT(!restart_at);
+	}
+	EXPECT(ctrl(1, 1)->hwp_degraded || ctrl(1, 1)->hwp_false >= 1);
+	dead_gpu = false;
+	return true;
+}
+
+/* ---- measured RC counts and calibration ---- */
+static u32 rc_inject = UINT32_MAX;	/* RC count for RDATA0 during calibration */
+static u32 rdata_inject = UINT32_MAX;	/* RDATA value for the echo veto during sampling */
+
+static u32 hook_rdata(int dom, int ctrl, int sensor, u32 value)
+{
+	(void)dom; (void)ctrl;
+	if (rc_inject != UINT32_MAX && sensor == 0)
+		return rc_inject;
+	if (rdata_inject != UINT32_MAX)
+		return rdata_inject;
+	return value;
+}
+
+/* every valid sensor's EDATA is RC x fuse R >> 14; 17 sensors in all */
+static bool check_edata(u32 rc)
+{
+	int d, c, s, n = 0;
+
+	for (d = 0; d < DOMS; d++)
+		for (c = 0; c < (d ? 4 : 3); c++)
+			for (s = 0; s < 4; s++)
+				if (ctrl(d, c)->valid_sensor_mask & BIT(s)) {
+					if (ctrl(d, c)->edata[s] != (u32)((u64)rc * ctrl(d, c)->calibration[s] >> 14))
+						return false;
+					n++;
+				}
+	return n == 17;
+}
+
+static bool rc_case(u32 count, u32 expect_rc, bool expect_fallback)
+{
+	rc_inject = count;
+	on_rdata = hook_rdata;
+	boot();
+	on_rdata = NULL;
+	rc_inject = UINT32_MAX;
+	run_ms(15000);
+	EXPECT(healthy());
+	EXPECT(check_edata(expect_rc));
+	EXPECT(!!ctrl(1, 1)->rc_fallback == expect_fallback);
+	return true;
+}
+static bool rc_normal(void) { return rc_case(2750, 2750, false); }
+static bool rc_ratio_1061(void) { return rc_case(2920, 2920, false); }
+static bool rc_ratio_1062(void) { return rc_case(2921, 2750, true); }
+static bool rc_zero(void) { return rc_case(0, 2750, true); }
+/* the known junk count 0x4000 must fall back to the fuse, not abort the controller */
+static bool rc_junk_4000(void) { return rc_case(0x4000, 2750, true); }
+
+/* RDATA0-3 = 0x4000 through the driver: every reading is vetoed as an echo, no restart */
+static bool rdata_4000_veto(void)
+{
+	int i;
+
+	boot();
+	run_ms(15000);
+	rdata_inject = 0x4000;
+	on_rdata = hook_rdata;
+	for (i = 0; i < 10; i++) {
+		event(1, 1);
+		run_ms(8000);
+		EXPECT(!restart_at);
+	}
+	on_rdata = NULL;
+	rdata_inject = UINT32_MAX;
+	EXPECT(ctrl(1, 1)->samples[LVTS_HWP_ECHO] > 0);
+	EXPECT(ctrl(1, 1)->hwp_degraded || ctrl(1, 1)->hwp_false >= 1);
+	return true;
+}
+
+/* TOPRGU REQ_MODE bit 18 that will not clear: the whole domain is rejected */
+static u32 toprgu_fail_read(int dom, int off, u32 value)
+{
+	if (dom == -1 && off == 0x30)
+		return value | BIT(18);
+	return value;
+}
+static bool toprgu_fail(void)
+{
+	on_read_value = toprgu_fail_read;
+	node[0].unused = 0;
+	pdev[0].dev = (struct device){ .of_node = &node[0], .name = "mcu" };
+	probing = 0;
+	sim_match = &mt6893_lvts_mcu_data;
+	sim_base = regs[0];
+	rgu[0x30 / 4] = BIT(18);
+	sim_call(call_probe, &pdev[0]);
+	on_read_value = NULL;
+	EXPECT(call_ret != 0 && !pdev[0].dev.drvdata && !nzones[0] && !irq[0].fn);
+	EXPECT(!restart_at);
+	return true;
+}
+
+/* MT6893 refuses system suspend: the PM notifier at PM_SUSPEND_PREPARE and the noirq callback */
+static void call_remove(void *arg) { lvts_remove(arg); call_done = true; }
+static void call_resume(void *arg) { lvts_resume(arg); call_done = true; }
+static bool suspend_refused(void)
+{
+	boot();
+	run_ms(15000);
+	EXPECT(sim_pm && sim_pm->notifier_call(sim_pm, PM_SUSPEND_PREPARE, NULL) == notifier_from_errno(-EBUSY));
+	EXPECT(lvts_suspend(&pdev[1].dev) == -EBUSY);
+	EXPECT(lvts_suspend(&pdev[0].dev) == -EBUSY);
+	EXPECT(healthy() && sim_clk);
+	return true;
+}
+
+/* the module pins itself and hides bind/unbind */
+static bool module_pinned(void)
+{
+	boot();
+	run_ms(15000);
+	EXPECT(sim_pin_count >= 2);	/* both domains pin the module */
+	EXPECT(lvts_driver.driver.suppress_bind_attrs);
+	return true;
+}
+
+/* removal must stop sensing (MONCTL0 off) and wait for idle before cutting the clock */
+static bool remove_stop_idle(void)
+{
+	boot();
+	run_ms(15000);
+	irq_domain = 1;
+	sim_call(call_remove, &pdev[1]);
+	EXPECT(!(REG(1, 1, 0) & 0x3));	/* AP ctrl1 sensing off */
+	EXPECT(!REG(1, 1, 0xe4));	/* its clock off */
+	EXPECT(!bad_access && !restart_at);
+	return true;
+}
+
+/* a resume must not re-enable sensing on a controller whose setup failed */
+static bool resume_skips_failed(void)
+{
+	on_read_value = bad_id;
+	boot();
+	on_read_value = NULL;
+	run_ms(15000);
+	EXPECT(ctrl(1, 1)->setup_failed && !ctrl(1, 0)->setup_failed);
+	sim_call(call_resume, &pdev[1].dev);
+	EXPECT(!(REG(1, 1, 0) & 0x3));	/* failed controller stays off */
+	EXPECT((REG(1, 0, 0) & 0x3) == 0x3);	/* healthy controller re-enabled */
+	return true;
+}
+
+/* the RC counting wait (udelay(30)) separates the kick from the count read */
+static u64 cmd_time[64];
+static u32 cmd_val[64];
+static int n_cmd_time;
+static void time_cmd(bool write, int dom, int off, u32 value)
+{
+	if (write && dom == 1 && (off & 0xff) == 0x50 && (off >> 8) == 1 && n_cmd_time < 64) {
+		cmd_val[n_cmd_time] = value;
+		cmd_time[n_cmd_time] = sim_us;
+		n_cmd_time++;
+	}
+}
+static bool rc_waits_present(void)
+{
+	u64 kick = 0, read = 0;
+	int i;
+	bool saw_kick = false, saw_read = false;
+
+	n_cmd_time = 0;
+	on_access = time_cmd;
+	boot();
+	on_access = NULL;
+	for (i = 0; i < n_cmd_time; i++) {
+		if (!saw_kick && cmd_val[i] == 0x81030302) {
+			kick = cmd_time[i];
+			saw_kick = true;
+		} else if (saw_kick && cmd_val[i] == 0x81020000) {
+			read = cmd_time[i];
+			saw_read = true;
+			break;
+		}
+	}
+	EXPECT(saw_kick && saw_read);
+	EXPECT(read - kick >= 30);	/* the 30 us counting wait */
+	return true;
+}
+
+/* one wrong ID read on the first attempt is recovered by the retry */
+static int id_reads;
+static u32 bad_id_once(int dom, int off, u32 value)
+{
+	int r = off & 0xff;
+
+	if (dom == 1 && r == 0x4c && (off >> 8) == 1 && !id_reads++)
+		return BIT(7) | 0x99;
+	if (r == 0x50)
+		return value & ~(BIT(24) | BIT(25));
+	return value;
+}
+static bool setup_retries(void)
+{
+	id_reads = 0;
+	on_read_value = bad_id_once;
+	boot();
+	on_read_value = NULL;
+	run_ms(15000);
+	EXPECT(healthy());
+	EXPECT(logged("retrying") >= 1);
+	return true;
+}
+
+/* a stall at every CONFIG command position must end in setup_failed, never a hang */
+static int cmd_stall, cmd_count;
+static void count_cmd(bool write, int dom, int off, u32 value)
+{
+	if (write && dom == 1 && (off & 0xff) == 0x50 && (off >> 8) == 1) {
+		if (value == 0x8103ffff)
+			cmd_count = 1;	/* start of a new attempt */
+		else
+			cmd_count++;
+	}
+}
+static u32 stall_read(int dom, int off, u32 value)
+{
+	int r = off & 0xff;
+
+	if (dom == 1 && r == 0x50 && (off >> 8) == 1 && cmd_count == cmd_stall)
+		return BIT(24);
+	if (r == 0x50)
+		return value & ~(BIT(24) | BIT(25));
+	return value;
+}
+static bool timeout_every_command(void)
+{
+	int n, status, bad = 0;
+
+	for (n = 1; n <= 33; n++) {
+		fflush(stdout);
+		if (!fork()) {
+			cmd_stall = n;
+			cmd_count = 0;
+			on_access = count_cmd;
+			on_read_value = stall_read;
+			boot();
+			on_access = NULL;
+			on_read_value = NULL;
+			run_ms(15000);
+			_exit(!ctrl(1, 1)->setup_failed);
+		}
+		wait(&status);
+		bad += !!status;
+	}
+	printf("INFO %d of 33 command stalls left the controller alive\n", bad);
+	EXPECT(!bad);
+	return true;
+}
+
+/* each write-readback register corrupted AFTER its write: the write-readback check, not the
+ * idle check, must catch it. Arming readbacks (PROTCTL/PROTTC) are written only at arming. */
+static int corrupt_reg;
+static bool corrupt_armed;
+static void corrupt_track(bool write, int dom, int off, u32 value)
+{
+	if (write && dom == 1 && (off >> 8) == 1 && (off & 0xff) == corrupt_reg)
+		corrupt_armed = value != 0;
+}
+static u32 corrupt_read(int dom, int off, u32 value)
+{
+	int r = off & 0xff;
+
+	if (dom == 1 && (off >> 8) == 1 && r == corrupt_reg && corrupt_armed)
+		return value ^ 1;
+	if (r == 0x50)
+		return value & ~(BIT(24) | BIT(25));
+	return value;
+}
+static bool readback_failures(void)
+{
+	/* config (EDATA/TSSEL/CALSCALE/MONCTL1/MONCTL2), enable (MONCTL0), arming (PROTCTL/PROTTC) */
+	static const int regs_to_corrupt[] = { 0x54, 0x40, 0x48, 0x04, 0x08, 0x00, 0xc0, 0xcc };
+	int i, status, bad = 0;
+
+	for (i = 0; i < (int)ARRAY_SIZE(regs_to_corrupt); i++) {
+		fflush(stdout);
+		if (!fork()) {
+			corrupt_reg = regs_to_corrupt[i];
+			corrupt_armed = false;
+			on_access = corrupt_track;
+			on_read_value = corrupt_read;
+			boot();
+			run_ms(15000);	/* arming readbacks happen here */
+			on_access = NULL;
+			on_read_value = NULL;
+			_exit(!(ctrl(1, 1)->setup_failed || !ctrl(1, 1)->hwp_armed));
+		}
+		wait(&status);
+		bad += !!status;
+	}
+	printf("INFO %d of %d readback corruptions left the controller armed\n", bad,
+	       (int)ARRAY_SIZE(regs_to_corrupt));
+	EXPECT(!bad);
 	return true;
 }
 
@@ -595,7 +1073,8 @@ static bool dead_then_soc_hot(void)
 	return true;
 }
 
-/* no event: the comparator sees a calibration word as cold */
+/* the manual echo trips the comparator (it reads ~189 C), but the driver must
+ * still restart on the real heat behind it, through the last-good evidence */
 static bool dies_hot_without_event(void)
 {
 	boot();
@@ -606,7 +1085,7 @@ static bool dies_hot_without_event(void)
 	EXPECT(!restart_at);
 	dead_gpu = true;
 	run_ms(9000);
-	EXPECT(restart_at && !logged("stage 3 ap"));
+	EXPECT(restart_at && logged("last good readings"));
 	return true;
 }
 
@@ -843,7 +1322,8 @@ static bool dead_from_boot(void)
 	boot();
 	run_ms(120000);
 	EXPECT(!restart_at && ctrl(1, 1)->hwp_degraded && !ctrl(1, 0)->hwp_degraded);
-	EXPECT(ctrl(0, 0)->hwp_armed && !ctrl(1, 0)->hwp_armed);
+	/* per-controller arming: the dead GPU does not hold back the healthy AP ctrl0 */
+	EXPECT(ctrl(0, 0)->hwp_armed && ctrl(1, 0)->hwp_armed && !ctrl(1, 1)->hwp_armed);
 	all_temp = 96000;	/* the CPUs still have a voice */
 	run_ms(1500);
 	EXPECT(restart_at);
@@ -863,267 +1343,6 @@ static bool event_during_check(void)
 	return true;
 }
 
-static void call_suspend(void *arg) { lvts_suspend(arg); call_done = true; }
-static void call_resume(void *arg) { lvts_resume(arg); call_done = true; }
-static bool suspend_during_check(void)
-{
-	int d;
-
-	boot();
-	run_ms(15000);
-	dead_gpu = true;
-	event(1, 1);
-	run_ms(8);
-	EXPECT(ctrl(1, 1)->hwp_checking);
-	polling = false;	/* the thermal core stops polling, then come the noirq callbacks */
-	run_ms(20);
-	pm_noirq = true;
-	sim_call(call_suspend, &pdev[1].dev);
-	for (d = 0; d < nworks; d++)
-		if (works[d]->pending && works[d]->due < sim_us + 1)
-			run_ms(1);
-	/* the single simulated clock is shared: stop the other domain too */
-	sim_clk = 1;
-	sim_call(call_suspend, &pdev[0].dev);
-	EXPECT(!sim_clk);
-	run_ms(30000);
-	EXPECT(!bad_access && !restart_at);
-	EXPECT(!ctrl(1, 1)->hwp_armed && !ctrl(0, 0)->hwp_armed);
-
-	dead_gpu = false;
-	sim_call(call_resume, &pdev[0].dev);
-	sim_call(call_resume, &pdev[1].dev);
-	pm_noirq = false;
-	polling = true;
-	run_ms(3000);
-	EXPECT(!ctrl(1, 1)->hwp_checking && healthy());
-	return true;
-}
-
-static int cached_ret, cached_temp;
-static void cached_read(void *arg)
-{
-	cached_ret = thermal_zone_get_temp(arg, &cached_temp);
-	call_done = true;
-}
-
-static void core_resume(void *arg)
-{
-	int d, i, t;
-
-	/* thermal_pm_notify(): every zone is read at once */
-	for (d = 0; d < DOMS; d++)
-		for (i = 0; i < nzones[d]; i++)
-			thermal_zone_get_temp(&zones[d][i], &t);
-	call_done = true;
-}
-
-/* suspend for @ms and resume, in the order of the PM core; zone polling stays as it was */
-static void suspend_for(int ms)
-{
-	bool was_polling = polling;
-
-	polling = false;
-	run_ms(15);	/* reads under way end before the thermal core lets go */
-	pm_noirq = true;
-	sim_call(call_suspend, &pdev[1].dev);
-	sim_clk = 1;
-	sim_call(call_suspend, &pdev[0].dev);
-	bad_access = 0;
-	run_ms(ms);
-	if (bad_access)
-		DIE("register access while suspended");
-	sim_call(call_resume, &pdev[0].dev);
-	sim_call(call_resume, &pdev[1].dev);
-	pm_noirq = false;
-	polling = was_polling;
-}
-
-/*
- * lvts_suspend() waits for the window of samples under way. What can be left over: hot samples
- * of a window without a verdict, and cool ones of a degraded controller, which gets one sweep
- * per run.
- *
- * Two hot samples, a short suspend and one hot sample are not three samples of one check.
- */
-static bool suspend_drops_hot_check_samples(void)
-{
-	struct lvts_hwp_track *track;
-
-	boot();
-	run_ms(15000);
-	polling = false;
-	track = &ctrl(1, 1)->hwp_track;
-	event(1, 1);
-	gpu_temp = 155000;
-	run_ms(8);
-	dead_gpu = true;
-	run_ms(140);
-	EXPECT(ctrl(1, 1)->hwp_checking && track->hot[0] == 2);
-	suspend_for(300);
-	dead_gpu = false;
-	while (ctrl(1, 1)->samples[LVTS_HWP_HOT] < 6 && !restart_at)
-		run_ms(1);
-	EXPECT(!restart_at && track->hot[0] == 1);
-	gpu_temp = 30000;
-	run_ms(3000);
-	EXPECT(healthy() && !ctrl(1, 1)->hwp_checking);
-	return true;
-}
-
-/* Two cool samples, a short suspend and one (false) cool sample must not dismiss heat */
-static bool suspend_drops_cool_check_samples(void)
-{
-	struct lvts_hwp_track *track;
-	unsigned int cool;
-
-	boot();
-	run_ms(15000);
-	polling = false;
-	track = &ctrl(1, 1)->hwp_track;
-	dead_gpu = true;
-	event(1, 1);
-	run_ms(6000);
-	EXPECT(ctrl(1, 1)->hwp_degraded);
-	dead_gpu = false;
-	while (track->calm[0] < 2)
-		run_ms(1);
-	suspend_for(300);
-	EXPECT(ctrl(1, 1)->hwp_checking);
-	cool = ctrl(1, 1)->samples[LVTS_HWP_COOL];
-	while (ctrl(1, 1)->samples[LVTS_HWP_COOL] == cool)
-		run_ms(1);
-	EXPECT(ctrl(1, 1)->hwp_checking && !ctrl(1, 1)->hwp_false);
-	gpu_temp = 118000;
-	run_ms(1000);
-	EXPECT(restart_at);
-	return true;
-}
-
-/*
- * Zone votes are kept on purpose. They cannot restart a cool phone: that takes a hot reading
- * after the resume, a cool one clears them, and their age includes the suspend.
- */
-static bool suspend_keeps_zone_votes(void)
-{
-	struct lvts_sensor *gpu;
-	int t;
-
-	boot();
-	run_ms(15000);
-	gpu = &ctrl(1, 1)->sensors[0];
-	gpu_temp = 155000;
-	while (gpu->poll.hot < 2 && !restart_at)
-		run_ms(10);
-	EXPECT(!restart_at);
-	gpu_temp = 30000;
-	suspend_for(300);
-	EXPECT(gpu->poll.hot == 2 && !restart_at);
-	sim_call(core_resume, NULL);
-	EXPECT(!restart_at && !gpu->poll.hot);
-
-	run_ms(3000);	/* arming reads the zones too */
-	EXPECT(healthy());
-	gpu_temp = 155000;
-	while (gpu->poll.hot < 2 && !restart_at)
-		run_ms(10);
-	EXPECT(!restart_at);
-	polling = false;
-	suspend_for(LVTS_HWP_VOTE_MS + 100);
-	sim_call(core_resume, NULL);
-	EXPECT(!restart_at && gpu->poll.hot == 1);
-	return true;
-}
-
-/*
- * Why they are kept: awake for 600 ms at a time, before stage 3 is armed again, a GPU zone
- * gets one read per wake-up. Without the votes real heat would never be seen.
- */
-static bool heat_across_short_wakeups(void)
-{
-	int i;
-
-	boot();
-	run_ms(15000);
-	polling = false;
-	gpu_temp = 118000;
-	for (i = 0; i < 10 && !restart_at; i++) {
-		suspend_for(300);
-		sim_call(core_resume, NULL);
-		if (!restart_at)
-			run_ms(600);
-	}
-	EXPECT(restart_at && i == 3 && logged("zone polling"));
-	return true;
-}
-
-/* unreadable since 100 C, awake for 2 s at a time: the 5 s must add up */
-static bool unreadable_across_short_wakeups(void)
-{
-	int i;
-
-	boot();
-	run_ms(15000);
-	gpu_temp = 100000;
-	run_ms(3000);
-	dead_gpu = true;
-	run_ms(1500);
-	EXPECT(!restart_at && ctrl(1, 1)->hwp_checking);
-	for (i = 0; i < 10 && !restart_at; i++) {
-		suspend_for(300);
-		sim_call(core_resume, NULL);
-		if (!restart_at)
-			run_ms(2000);
-	}
-	EXPECT(restart_at && i <= 4);
-	return true;
-}
-
-/* ...but not the suspended time: nothing could be measured then */
-static bool long_suspend_is_not_unreadable_time(void)
-{
-	boot();
-	run_ms(15000);
-	event(1, 1);
-	run_ms(3);
-	dead_gpu = true;
-	run_ms(1000);
-	EXPECT(ctrl(1, 1)->hwp_checking);
-	suspend_for(3600000);
-	run_ms(1000);
-	EXPECT(!restart_at && !ctrl(1, 1)->hwp_degraded);
-	return true;
-}
-
-/* A reading from before a suspend is reported only while it is under 1 s old, and is no vote */
-static bool cached_reading_across_suspend(void)
-{
-	struct lvts_sensor *gpu;
-	int i, ret = 0;
-
-	boot();
-	run_ms(15000);
-	gpu = &ctrl(1, 1)->sensors[0];
-	gpu_temp = 113000;	/* hot, one vote */
-	while (!gpu->poll.hot)
-		run_ms(1);
-	dead_gpu = true;
-	for (i = 0; i < 2; i++) {
-		suspend_for(i ? 1000 : 200);
-		polling = false;
-		cached_ret = -1;
-		sim_call(cached_read, &zones[1][2]);
-		ret = cached_ret;
-		EXPECT(i ? ret == -EAGAIN : !ret && cached_temp > 112000);
-		EXPECT(gpu->poll.hot == 1 && !restart_at);
-	}
-	/* arming is tried 1 s after the resume: never on such a reading */
-	run_ms(1500);
-	EXPECT(!ctrl(1, 1)->hwp_armed);
-	return true;
-}
-
-static void call_remove(void *arg) { lvts_remove(arg); call_done = true; }
 static bool remove_during_check(void)
 {
 	boot();
@@ -1173,7 +1392,7 @@ static bool stop_races(void)
 			preempt = true;
 			run_ms(rand() % 2500);
 			irq_domain = 1;
-			sim_call(seed & 1 ? call_suspend : call_remove, seed & 1 ? (void *)&pdev[1].dev : &pdev[1]);
+			sim_call(call_remove, &pdev[1]);
 			sim_clk = 1;
 			run_ms(1500);
 			for (i = 0; i < nworks; i++)
@@ -1190,7 +1409,7 @@ static bool stop_races(void)
 	return true;
 }
 
-/* random events, bad reads, suspends and task switches; then heat must still restart */
+/* random events, bad reads and task switches; then heat must still restart */
 static bool stress(void)
 {
 	int seed, status, i, bad = 0;
@@ -1210,17 +1429,7 @@ static bool stress(void)
 				dead_gpu = rand() % 4 == 0;
 				if (rand() % 3 == 0) {
 					polling = false;
-					run_ms(20);
-					pm_noirq = true;
-					sim_call(call_suspend, &pdev[1].dev);
-					sim_call(call_suspend, &pdev[0].dev);
-					bad_access = 0;
-					run_ms(5000);
-					if (bad_access)
-						_exit(2);
-					sim_call(call_resume, &pdev[0].dev);
-					sim_call(call_resume, &pdev[1].dev);
-					pm_noirq = false;
+					run_ms(rand() % 5000);
 					polling = true;
 				}
 				run_ms(rand() % 3000);
@@ -1281,13 +1490,14 @@ static bool mode_1(void)
 	return true;
 }
 
-/* mode 2 is not used, but must still hand over to the hardware as before */
+/* MT6893 mode 2 is forced to sensor confirmation: never hand over to TOPRGU */
 static bool mode_2(void)
 {
 	hw_reset_mode = 2;
 	boot();
 	run_ms(15000);
-	EXPECT(rgu_on && (rgu[0x30 / 4] & BIT(18)) && all_armed());
+	EXPECT(!rgu_on && !(rgu[0x30 / 4] & BIT(18)) && all_armed());
+	EXPECT(logged("requiring sensor confirmation") >= 1);
 	return true;
 }
 
@@ -1319,12 +1529,31 @@ static bool status_file(void)
 }
 
 static const struct { const char *name; bool (*fn)(void); } cases[] = {
+	{ "vendor CONFIG writes on AP ctrl1", vendor_writes },
 	{ "sampling registers, armed, TOPRGU request off", registers },
-	{ "1/2: 30 C, 55% calibration words, false event every 165 s", idle_with_events },
+	{ "1/2: 30 C, 55% manual echoes, false event every 165 s", idle_with_events },
 	{ "1: original journal events", journal },
 	{ "false event: armed again within 20 ms", rearm_quickly },
 	{ "3: continuous zeros", zeros },
-	{ "4: continuous calibration words", echoes },
+	{ "4: continuous manual EDATA echoes (189 C)", echoes },
+	{ "manual EDATA echoes never restart", manual_echo_trap },
+	{ "abort: wrong device ID on one controller", abort_bad_id },
+	{ "abort: bogus RC reference on one controller", abort_bad_rc },
+	{ "setup retries after a transient ID failure", setup_retries },
+	{ "timeout at every command ends in setup_failed", timeout_every_command },
+	{ "each readback failure ends in setup_failed", readback_failures },
+	{ "RC count 2750: exact EDATA for 17 sensors", rc_normal },
+	{ "RC count 2920: 6% boundary, kept", rc_ratio_1061 },
+	{ "RC count 2921: 6% boundary, fuse used", rc_ratio_1062 },
+	{ "RC count 0: fuse used", rc_zero },
+	{ "RC count 0x4000: fuse used, not aborted", rc_junk_4000 },
+	{ "RDATA 0x4000 vetoed through the driver", rdata_4000_veto },
+	{ "TOPRGU failure rejects the domain", toprgu_fail },
+	{ "MT6893 refuses system suspend", suspend_refused },
+	{ "module pinned and unbind suppressed", module_pinned },
+	{ "removal stops sensing before the clock", remove_stop_idle },
+	{ "resume skips a failed controller", resume_skips_failed },
+	{ "RC counting wait is present", rc_waits_present },
 	{ "13: valid bit never set", never_valid },
 	{ "unreadable after 96 C", dead_when_warm },
 	{ "unreadable at 100 C, no event", dies_hot_without_event },
@@ -1347,17 +1576,9 @@ static const struct { const char *name; bool (*fn)(void); } cases[] = {
 	{ "118 C at boot, before arming", boot_hot },
 	{ "GPU unreadable from boot", dead_from_boot },
 	{ "15: event during a check", event_during_check },
-	{ "16: suspend and resume during a check", suspend_during_check },
-	{ "suspend: hot check samples are dropped", suspend_drops_hot_check_samples },
-	{ "suspend: cool check samples are dropped", suspend_drops_cool_check_samples },
-	{ "suspend: zone votes are kept, and safe", suspend_keeps_zone_votes },
-	{ "suspend: 118 C across 600 ms wake-ups", heat_across_short_wakeups },
-	{ "suspend: unreadable at 100 C across 2 s wake-ups", unreadable_across_short_wakeups },
-	{ "suspend: an hour asleep is not unreadable time", long_suspend_is_not_unreadable_time },
-	{ "suspend: cached reading", cached_reading_across_suspend },
 	{ "16: removal during a check", remove_during_check },
-	{ "16: failing reads during suspend and removal", stop_races },
-	{ "random events, bad reads, suspends and task switches", stress },
+	{ "16: failing reads during removal", stop_races },
+	{ "random events, bad reads and task switches", stress },
 	{ "17: ten false alarms in 10 min", false_alarm_limit },
 	{ "mode 1 never resets", mode_1 },
 	{ "mode 2 unchanged", mode_2 },
@@ -1462,6 +1683,21 @@ int main(int argc, char **argv)
 	if (argc > 1 && !strcmp(argv[1], "missed"))
 		return missed_heat();
 #ifndef OLD
+	if (argc > 2 && !strcmp(argv[1], "case")) {
+		unsigned int i;
+
+		for (i = 0; i < ARRAY_SIZE(cases); i++)
+			if (!strcmp(cases[i].name, argv[2])) {
+				bool ok;
+
+				model = gpu_model;
+				srand(1);
+				ok = cases[i].fn();
+				printf("%s %s\n", ok ? "PASS" : "FAIL", cases[i].name);
+				return !ok;
+			}
+		return 2;
+	}
 	if (argc < 2)
 		return 2;
 	journal_path = argv[1];

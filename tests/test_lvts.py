@@ -29,6 +29,7 @@ SAMPLES = SOURCES / "journal-samples.txt"
 BASE = SOURCES / "lvts_thermal.base.c"
 DRIVER = "drivers/thermal/mediatek/lvts_thermal.c"
 HEADER = "drivers/thermal/mediatek/lvts_hwp.h"
+HEADER2 = "drivers/thermal/mediatek/lvts_mt6893.h"
 CC = shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 CFLAGS = ["-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror"]
 # shift: MT7987 relies on a shift by 32 in the kernel base
@@ -70,10 +71,11 @@ def run(*command, **kwargs) -> str:
 
 
 class PackagingTests(unittest.TestCase):
-    def test_patch_is_packaged_last_with_its_checksum(self):
+    def test_no_later_patch_touches_the_driver_and_checksums_match(self):
         recipe = apkbuild.parse(PACKAGE / "APKBUILD")
         patches = [name for name in recipe.source_names() if name.endswith(".patch")]
-        self.assertEqual(patches[-1], PATCH)
+        for name in patches[patches.index(PATCH) + 1:]:
+            self.assertNotIn("lvts", (PACKAGE / name).read_text().lower(), name)
         for name in patches:
             digest = hashlib.sha512((PACKAGE / name).read_bytes()).hexdigest()
             self.assertEqual(recipe.checksum_map()[name], digest, name)
@@ -116,7 +118,7 @@ class DriverTests(unittest.TestCase):
         driver = tree / DRIVER
         driver.parent.mkdir(parents=True)
         driver.write_bytes(base)
-        for name, part in (("old", port), ("new", new + file_patch(PATCH, HEADER))):
+        for name, part in (("old", port), ("new", new + file_patch(PATCH, HEADER) + file_patch(PATCH, HEADER2))):
             output = run("patch", "-p1", "--fuzz=0", "-d", tree, input=part)
             if "offset" in output or "fuzz" in output:
                 raise AssertionError(output)
@@ -125,6 +127,7 @@ class DriverTests(unittest.TestCase):
             (cls.tmp / name).mkdir()
             shutil.copy(driver, cls.tmp / name)
         shutil.copy(tree / HEADER, cls.tmp / "new")
+        shutil.copy(tree / HEADER2, cls.tmp / "new")
 
         text = (cls.tmp / "new/lvts_thermal.c").read_text()
         stubs = cls.tmp / "include"
@@ -156,6 +159,61 @@ class DriverTests(unittest.TestCase):
         print(f"\nresets of 400: previous driver {old}, patched {new}")
         self.assertLess(old, 300)
         self.assertEqual(new, 400)
+
+    MUTATIONS = [
+        # (file, defect source, mutated source, the scenario that must catch it)
+        ("lvts_mt6893.h", "* c->calibration[j] >> 14", "* c->calibration[j] >> 13",
+         "RC count 2750: exact EDATA for 17 sensors"),
+        ("lvts_mt6893.h", "rc = readl(b + 0xb0) & 0xffffff;", "rc = 0;",
+         "RC count 2920: 6% boundary, kept"),
+        ("lvts_mt6893.h", "readl(b + 0xb0)", "readl(b + 0xb4)",
+         "RC count 2920: 6% boundary, kept"),
+        ("lvts_mt6893.h", "> 1061)", "> 0x7fffffff)",
+         "RC count 2921: 6% boundary, fuse used"),
+        ("lvts_mt6893.h", "if (readl(reg) != c->edata[j])", "if (0)",
+         "each readback failure ends in setup_failed"),
+        ("lvts_mt6893.h", "if (readl(LVTS_MONCTL0(b)) != (BIT(9) | c->valid_sensor_mask))", "if (0)",
+         "each readback failure ends in setup_failed"),
+        ("lvts_thermal.c", "if (readl(LVTS_PROTTC(b)) != raw || readl(LVTS_PROTCTL(b)) != v)", "if (0)",
+         "each readback failure ends in setup_failed"),
+        ("lvts_mt6893.h", "udelay(30);", "udelay(1);",
+         "RC counting wait is present"),
+        ("lvts_thermal.c", "if (!try_module_get(THIS_MODULE))", "if (0)",
+         "module pinned and unbind suppressed"),
+        ("lvts_thermal.c", "\t\t\tmt6893_stop(c->base);\n\t\t\tmt6893_stopped(c->base);",
+         "\t\t\t/* stop/idle removed */", "removal stops sensing before the clock"),
+        ("lvts_thermal.c", "if (lvts_td->lvts_ctrl[i].setup_failed)\n\t\t\tcontinue;",
+         "/* skip removed */", "resume skips a failed controller"),
+        ("lvts_hwp.h", "(rdata & 0xffff) == 0x4000", "(0)",
+         "RDATA 0x4000 vetoed through the driver"),
+        ("lvts_mt6893.h", "return ok;", "return true;",
+         "TOPRGU failure rejects the domain"),
+    ]
+
+    def test_mutations_caught(self):
+        """Each deliberate defect in the calibration code must make its scenario fail."""
+        survived = []
+        for fname, old, new, case in self.MUTATIONS:
+            src = self.tmp / "mutant"
+            shutil.rmtree(src, ignore_errors=True)
+            shutil.copytree(self.tmp / "new", src)
+            path = src / fname
+            text = path.read_text()
+            if old not in text:
+                raise AssertionError(f"mutation source not found: {fname}: {old!r}")
+            path.write_text(text.replace(old, new, 1))
+            run(CC, "-std=gnu11", "-O1", "-g", "-w", *SANITIZE,
+                "-I", self.tmp / "include", "-I", SOURCES,
+                f'-DDRIVER="{src}/lvts_thermal.c"', f'-DDT_IDS="{self.tmp}/ids.h"',
+                SOURCES / "driver_test.c", "-o", src / "test")
+            result = subprocess.run([str(src / "test"), "case", case],
+                                    text=True, stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, timeout=300)
+            caught = result.returncode != 0
+            print(f"mutation {fname}: {old!r}: {'caught' if caught else 'SURVIVED'}")
+            if not caught:
+                survived.append((fname, old))
+        self.assertEqual(survived, [])
 
 
 if __name__ == "__main__":

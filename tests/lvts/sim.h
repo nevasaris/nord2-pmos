@@ -29,6 +29,8 @@ typedef int64_t s64; typedef unsigned short umode_t; typedef u64 ktime_t;
 #define smp_store_release(p, v) (*(p) = (v))
 #define smp_load_acquire(p) (*(p))
 #define div_s64(a, b) ((s64)(a) / (b))
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#define max(a, b) ((a) > (b) ? (a) : (b))
 #define IS_ERR(p) ((unsigned long)(p) >= (unsigned long)-4095)
 #define PTR_ERR(p) ((long)(p))
 #define GFP_KERNEL 0
@@ -43,6 +45,8 @@ void sim_printk(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 #define pr_crit sim_printk
 #define pr_warn sim_printk
 #define pr_emerg sim_printk
+#define pr_info sim_printk
+#define pr_notice sim_printk
 #define dev_info(dev, ...) ((void)(dev), sim_printk(__VA_ARGS__))
 #define dev_warn dev_info
 #define dev_err dev_info
@@ -54,6 +58,7 @@ extern u64 sim_us;
 void sim_sleep(u64 us);
 #define usleep_range(a, b) sim_sleep(b)
 #define msleep(ms) sim_sleep((ms) * 1000ULL)
+#define udelay(us) sim_sleep(us)
 #define mdelay(ms) (sim_us += (ms) * 1000ULL)
 #define ktime_get_boottime() (sim_us)
 #define ktime_to_ms(t) ((t) / 1000)
@@ -186,6 +191,16 @@ struct thermal_zone_device *devm_thermal_of_zone_register(struct device *d, int 
 							  const struct thermal_zone_device_ops *ops);
 #define devm_thermal_add_hwmon_sysfs(d, tz) do { } while (0)
 
+/* PM notifier (suspend veto) */
+struct notifier_block { int (*notifier_call)(struct notifier_block *, unsigned long, void *); };
+extern struct notifier_block *sim_pm;
+#define register_pm_notifier(nb) (sim_pm = (nb), 0)
+#define unregister_pm_notifier(nb) do { (void)(nb); } while (0)
+#define PM_HIBERNATION_PREPARE 1
+#define PM_SUSPEND_PREPARE 3
+#define NOTIFY_DONE 0
+#define notifier_from_errno(e) (0x8000 | (1 - (e)))
+
 /* module boilerplate */
 struct of_device_id { const char *compatible; const void *data; };
 struct dev_pm_ops { int (*suspend)(struct device *); int (*resume)(struct device *); };
@@ -193,7 +208,7 @@ struct platform_driver {
 	int (*probe)(struct platform_device *);
 	void (*remove)(struct platform_device *);
 	struct { const char *name; const struct of_device_id *of_match_table; const struct dev_pm_ops *pm;
-		 const struct attribute_group **dev_groups; } driver;
+		 const struct attribute_group **dev_groups; bool suppress_bind_attrs; } driver;
 };
 #define NOIRQ_SYSTEM_SLEEP_PM_OPS(s, r) .suspend = s, .resume = r
 #define module_platform_driver(d) struct platform_driver *sim_driver = &d
@@ -203,4 +218,7 @@ struct platform_driver {
 #define MODULE_AUTHOR(x) struct sim_unused
 #define MODULE_DESCRIPTION(x) struct sim_unused
 #define MODULE_LICENSE(x) struct sim_unused
+#define THIS_MODULE ((void *)1)
+extern int sim_pin_count;
+static inline int try_module_get(void *m) { (void)m; sim_pin_count++; return 1; }
 #endif

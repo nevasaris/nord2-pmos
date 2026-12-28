@@ -6,7 +6,8 @@ Implements sections 2.4 and 2.7 of [PHASE-3-DESIGN.md](PHASE-3-DESIGN.md).
 | --- | --- |
 | **L0**, offline review and tests | **Pass.** All 478 events in the phone's journal were replayed, plus 7 from earlier boots |
 | **L1**, arm64 build compared with r3 | **Pass for the module.** No r4 package or image was built |
-| **L2 to L4**, on the phone | Not started. Each needs approval |
+| **L2**, on the phone | **Fail:** calibration words still common, one controller armed minutes late |
+| **L3, L4** | Not started |
 
 The new module has never run on the phone. Committed locally, not pushed.
 
@@ -94,6 +95,20 @@ What the data shows:
 - **GPU controller only.** No other controller has ever raised an event, so no other dumps exist.
 
 Limits: each event has only two snapshots, 1 ms apart, which the whole-driver test repeats in turn. For 265 events that leaves at least one sensor unreadable, so the driver reports degraded and does not restart. The old driver did not log the valid bit; the test assumes it was set.
+
+## L2: first run on the phone, 2026-12-27: FAIL
+
+r4 ran for one clean boot, idle at 31-35 C. The installed module stayed r3.
+
+- **The filter does not remove calibration words.** They were up to about half of all samples on the affected controllers; the L2 limit is 1%. Filtered mixes that decode as too cold were common as well.
+- **The controller of the four little cores (MCU ctrl2) armed only 261-276 s after boot.** It was degraded 5 s after probe and had about 5% usable samples. The driver logged its domain as armed at 38 s regardless.
+- Two controllers (AP ctrl0, MCU ctrl1) had no bad samples after probe, so the fault is not common to all of them.
+- No zero reading, false alarm or restart in the first minutes. All 17 zones read plausibly, thanks to the read retries.
+- **Reloading the module breaks the sensors until reboot,** with r3 as well. The device tree has no `resets` entry for LVTS, so the driver's domain reset is skipped (likely cause, not proven). Do not swap this module live.
+
+As agreed for this gate, the limit is not relaxed: the sampling design has to be revisited before r4 is used.
+
+**Resolution:** the permanent fix in [PHASE-3C-FIX.md](PHASE-3C-FIX.md) replaces this r4 patch (vendor MT6893 converter setup). The r4 patch file was replaced; it exists only in git history.
 
 ## L1: arm64 module
 

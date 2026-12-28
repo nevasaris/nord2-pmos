@@ -7,6 +7,8 @@
 
 #define THR 117000
 #define CAL 0x8a93
+/* the manual-RCK EDATA word: RC (2750) x fuse R (0x8a93) / 16384 */
+#define EDATA ((2750u * CAL) >> 14)
 #define REG(raw) (0x10000 | (raw))
 
 static int failed;
@@ -20,22 +22,9 @@ static int failed;
 static int to_temp(unsigned int raw) { return (int)(((long long)raw * -250460) >> 14) + 280460; }
 static unsigned int to_raw(int temp) { return (unsigned int)((280460LL - temp) * 16384 / 250460); }
 
-static enum lvts_hwp_class cls(unsigned int raw)
+static enum lvts_hwp_class cls(unsigned int raw, unsigned int cal, unsigned int edata, u32 rdata, int temp)
 {
-	return lvts_hwp_classify(REG(raw), CAL, to_temp(raw), THR);
-}
-
-/* the filter: sort, drop lowest and highest, average the rest */
-static unsigned int filter(unsigned int a, unsigned int b, unsigned int c, unsigned int d)
-{
-	unsigned int v[4] = { a, b, c, d }, t;
-	int i, j;
-
-	for (i = 0; i < 4; i++)
-		for (j = i + 1; j < 4; j++)
-			if (v[j] < v[i])
-				t = v[i], v[i] = v[j], v[j] = t;
-	return (v[1] + v[2]) / 2;
+	return lvts_hwp_classify(REG(raw), cal, edata, rdata, temp, THR);
 }
 
 typedef unsigned int (*source)(int sensor, int ms);
@@ -52,7 +41,7 @@ static enum lvts_hwp_verdict run(source src, u8 mask, int limit_ms, int *ms)
 			enum lvts_hwp_class c[4] = { 0 };
 
 			for (s = 0; s < 4; s++)
-				c[s] = cls(src(s, *ms));
+				c[s] = cls(src(s, *ms), CAL, EDATA, 0, to_temp(src(s, *ms)));
 			v = lvts_hwp_sweep(&t, c, mask, 1000000 + *ms);
 			if (v != LVTS_HWP_UNKNOWN)
 				return v;
@@ -65,12 +54,12 @@ static unsigned int steady(int s, int ms) { (void)s; (void)ms; return to_raw(lev
 static unsigned int one_zero(int s, int ms) { return !s && !ms ? 0 : to_raw(30000); }
 static unsigned int zeros(int s, int ms) { (void)s; (void)ms; return 0; }
 static unsigned int echoes(int s, int ms) { (void)s; (void)ms; return CAL; }
+static unsigned int manual_echoes(int s, int ms) { (void)s; (void)ms; return EDATA; }
 static unsigned int random56(int s, int ms) { (void)s; (void)ms; return rand() % 100 < 56 ? CAL : to_raw(118000); }
 static unsigned int split(int s, int ms) { (void)ms; return s ? to_raw(40000) : to_raw(118000); }
 static unsigned int one_glitch(int s, int ms) { return !s && !ms ? 1 : to_raw(30000); }
 static unsigned int hot_and_dead(int s, int ms) { (void)ms; return s ? CAL : to_raw(118000); }
 static unsigned int cool_and_dead(int s, int ms) { (void)ms; return s ? CAL : to_raw(30000); }
-static unsigned int false_cool(int s, int ms) { (void)s; (void)ms; return filter(0, 0, CAL, CAL); }
 
 static int bad_until, good_until;
 static unsigned int bursts(int s, int ms)
@@ -98,20 +87,6 @@ static bool sparse_votes(int gap)
 	return v == LVTS_HWP_IS_HOT;
 }
 
-/* every mix of four raw samples (zero, calibration word, true value): hidden heat and false heat */
-static void filter_mixes(int temp, int *cool, int *hot)
-{
-	const unsigned int kind[3] = { 0, CAL, to_raw(temp) };
-	int i;
-
-	for (*cool = *hot = i = 0; i < 81; i++) {
-		unsigned int f = filter(kind[i % 3], kind[i / 3 % 3], kind[i / 9 % 3], kind[i / 27]);
-
-		*cool += cls(f) == LVTS_HWP_COOL;
-		*hot += cls(f) == LVTS_HWP_HOT;
-	}
-}
-
 /* original register values from the phone, see the file */
 static void journal(const char *path)
 {
@@ -133,12 +108,11 @@ static void journal(const char *path)
 			continue;
 		}
 		events++;
-		/* boot 0 has the real times */
 		if (!boot && !given_up && lvts_hwp_false_alarm(&log, ms))
 			given_up = n;
 		for (i = 0; i < 4; i++) {
 			unsigned int cal = i & 1 ? 0x8960 : 0x8a93;
-			enum lvts_hwp_class c = lvts_hwp_classify(REG(v[i]), cal, to_temp(v[i]), THR);
+			enum lvts_hwp_class c = lvts_hwp_classify(REG(v[i]), cal, EDATA, 0, to_temp(v[i]), THR);
 
 			kind[i & 1][c]++;
 			usable += c == LVTS_HWP_COOL;
@@ -160,29 +134,38 @@ int main(int argc, char **argv)
 {
 	struct lvts_hwp_false_log log = { 0 };
 	struct lvts_hwp_poll p = { 0 };
-	int ms, i, worst, bad, cool, hot;
+	int ms, i, worst, bad;
 	enum lvts_hwp_verdict v;
 
 	if (argc != 2)
 		return 2;
 	journal(argv[1]);
 
-	CHECK("class: no valid bit", lvts_hwp_classify(to_raw(118000), CAL, 118000, THR) == LVTS_HWP_NOT_VALID);
-	CHECK("class: zero is not 280 C", cls(0) == LVTS_HWP_ZERO);
-	CHECK("class: calibration word", cls(CAL) == LVTS_HWP_ECHO);
-	CHECK("class: other sensor's calibration word", cls(0x8960) == LVTS_HWP_COLD);
+	/* the manual-RCK EDATA echo decodes above the trip, and must never count as heat */
+	printf("INFO echo: manual EDATA echo %#x reads %d mC\n", EDATA, to_temp(EDATA));
+	CHECK("echo: manual EDATA word reads above the trip", to_temp(EDATA) >= THR - LVTS_HWP_HOT_MARGIN);
+	CHECK("class: no valid bit", lvts_hwp_classify(to_raw(118000), CAL, EDATA, 0, 118000, THR) == LVTS_HWP_NOT_VALID);
+	CHECK("class: zero is not 280 C", cls(0, CAL, EDATA, 0, to_temp(0)) == LVTS_HWP_ZERO);
+	CHECK("class: original calibration word", cls(CAL, CAL, EDATA, 0, to_temp(CAL)) == LVTS_HWP_ECHO);
+	CHECK("class: manual EDATA echo is not hot", cls(EDATA, CAL, EDATA, 0, to_temp(EDATA)) == LVTS_HWP_ECHO);
+	CHECK("class: RDATA 0x4000 veto", cls(to_raw(30000), CAL, EDATA, 0x4000, 30000) == LVTS_HWP_ECHO);
+	CHECK("class: RDATA 0x4000 veto also on heat", cls(to_raw(118000), CAL, EDATA, 0x4000, 118000) == LVTS_HWP_ECHO);
+	CHECK("class: other sensor's calibration word is a reading",
+	      cls(0x8960, CAL, EDATA, 0, to_temp(0x8960)) == LVTS_HWP_COLD);
 	CHECK("class: boundaries",
-	      lvts_hwp_classify(REG(1), CAL, 101999, THR) == LVTS_HWP_COOL &&
-	      lvts_hwp_classify(REG(1), CAL, 102000, THR) == LVTS_HWP_NEAR &&
-	      lvts_hwp_classify(REG(1), CAL, 111999, THR) == LVTS_HWP_NEAR &&
-	      lvts_hwp_classify(REG(1), CAL, 112000, THR) == LVTS_HWP_HOT &&
-	      lvts_hwp_classify(REG(1), CAL, -40000, THR) == LVTS_HWP_COOL &&
-	      lvts_hwp_classify(REG(1), CAL, -40001, THR) == LVTS_HWP_COLD);
-	CHECK("class: no threshold, never hot", lvts_hwp_classify(REG(1), CAL, 200000, 0) == LVTS_HWP_COOL);
+	      lvts_hwp_classify(REG(1), CAL, EDATA, 0, 101999, THR) == LVTS_HWP_COOL &&
+	      lvts_hwp_classify(REG(1), CAL, EDATA, 0, 102000, THR) == LVTS_HWP_NEAR &&
+	      lvts_hwp_classify(REG(1), CAL, EDATA, 0, 111999, THR) == LVTS_HWP_NEAR &&
+	      lvts_hwp_classify(REG(1), CAL, EDATA, 0, 112000, THR) == LVTS_HWP_HOT &&
+	      lvts_hwp_classify(REG(1), CAL, EDATA, 0, -40000, THR) == LVTS_HWP_COOL &&
+	      lvts_hwp_classify(REG(1), CAL, EDATA, 0, -40001, THR) == LVTS_HWP_COLD);
+	CHECK("class: no threshold, never hot", lvts_hwp_classify(REG(1), CAL, EDATA, 0, 200000, 0) == LVTS_HWP_COOL);
 
 	CHECK("2: one zero", run(one_zero, 3, 1000, &ms) == LVTS_HWP_IS_COOL && ms <= 20);
 	CHECK("3: only zeros", run(zeros, 3, 10000, &ms) == LVTS_HWP_UNKNOWN);
 	CHECK("4: only calibration words", run(echoes, 3, 10000, &ms) == LVTS_HWP_UNKNOWN);
+	/* the new trap: manual EDATA echoes (hot-looking) must not restart */
+	CHECK("4: only manual EDATA echoes", run(manual_echoes, 3, 10000, &ms) == LVTS_HWP_UNKNOWN);
 
 	for (worst = bad = i = 0; i < 10000; i++) {
 		srand(i);
@@ -219,22 +202,8 @@ int main(int argc, char **argv)
 	CHECK("11: sustained above 130 C", run(steady, 3, 1000, &ms) == LVTS_HWP_IS_HOT);
 	CHECK("11: single above 130 C", run(one_glitch, 3, 1000, &ms) == LVTS_HWP_IS_COOL && ms <= 220);
 
-	CHECK("12: filtered, one zero", cls(filter(0, to_raw(30000), to_raw(30000), to_raw(30000))) == LVTS_HWP_COOL);
-	CHECK("12: filtered, calibration words and 118 C",
-	      !lvts_hwp_usable(cls(filter(CAL, CAL, to_raw(118000), to_raw(118000)))));
-	filter_mixes(118000, &cool, &hot);
-	/* 6 = the orders of two zeros and two calibration words */
-	CHECK("12: that is the only mix that hides 118 C", cool == 6 && hot > 0);
-	filter_mixes(30000, &cool, &hot);
-	printf("INFO 12: at 30 C, %d of 81 mixes of zero, calibration word and true value read hot\n", hot);
-
 	CHECK("votes: 4.9 s apart still count", sparse_votes(4900));
 	CHECK("votes: 5.1 s apart do not", !sparse_votes(5100));
-
-	/* Not a wanted result: heat hidden by the filter. Only the sampling can prevent this input. */
-	v = run(false_cool, 3, 1000, &ms);
-	printf("LIMIT 12: two zeros + two calibration words read %d mC and count as %s\n",
-	       to_temp(filter(0, 0, CAL, CAL)), v == LVTS_HWP_IS_COOL ? "COOL (heat missed)" : "not cool");
 
 	for (i = 0; i < 100; i++)
 		if (lvts_hwp_poll_hot(&p, LVTS_HWP_HOT, 5000 + i % 10))

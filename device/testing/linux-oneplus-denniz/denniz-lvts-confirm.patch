@@ -1,9 +1,9 @@
 diff --git a/drivers/thermal/mediatek/lvts_hwp.h b/drivers/thermal/mediatek/lvts_hwp.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..724b12f75acb931f57c1bac3153e0d0a7af8f1fb
+index 0000000000000000000000000000000000000000..f80497cef68f79a3f38fa7863d087b0075d7b8fe
 --- /dev/null
 +++ b/drivers/thermal/mediatek/lvts_hwp.h
-@@ -0,0 +1,169 @@
+@@ -0,0 +1,173 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * MT6893 LVTS: sample classification and over-temperature decisions.
@@ -74,7 +74,7 @@ index 0000000000000000000000000000000000000000..724b12f75acb931f57c1bac3153e0d0a
 +
 +/* @temp: @reg converted to mC, @threshold: reset threshold in mC, 0 if there is none */
 +static inline enum lvts_hwp_class lvts_hwp_classify(u32 reg, u32 calibration,
-+						    int temp, int threshold)
++						    u32 edata, u32 rdata, int temp, int threshold)
 +{
 +	u32 raw = reg & 0xffff;
 +
@@ -82,7 +82,11 @@ index 0000000000000000000000000000000000000000..724b12f75acb931f57c1bac3153e0d0a
 +		return LVTS_HWP_NOT_VALID;
 +	if (!raw)
 +		return LVTS_HWP_ZERO;
-+	if (raw == (calibration & 0xffff))
++	/* RDATA follows MSR and is not latched with it. A veto only, never
++	 * a replacement for checking both signatures in the actual result.
++	 */
++	if (raw == (calibration & 0xffff) || raw == (edata & 0xffff) ||
++	    (rdata & 0xffff) == 0x4000)
 +		return LVTS_HWP_ECHO;
 +	if (temp < LVTS_HWP_COLDEST)
 +		return LVTS_HWP_COLD;
@@ -173,20 +177,238 @@ index 0000000000000000000000000000000000000000..724b12f75acb931f57c1bac3153e0d0a
 +}
 +
 +#endif
+diff --git a/drivers/thermal/mediatek/lvts_mt6893.h b/drivers/thermal/mediatek/lvts_mt6893.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..db7fe63e0aaef7e4ab5e269c2e9df270e25c5ac5
+--- /dev/null
++++ b/drivers/thermal/mediatek/lvts_mt6893.h
+@@ -0,0 +1,209 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* MT6893 only. OP-R mtk_lvts_tc.c:763-901, 950-953, 1054-1123,
++ * 1186-1210, 1475-1514 and 2034-2040. No domain reset.
++ */
++#ifndef __LVTS_MT6893_H
++#define __LVTS_MT6893_H
++
++/* One 88-byte nvmem cell shared by both domains. RC0 is exceptional. */
++static u32 mt6893_rc_ref(const u8 *e, unsigned int id)
++{
++	unsigned int high = 4 * (3 * id - 2) + 3;
++
++	if (!id)
++		return e[84] | e[85] << 8 | e[86] << 16;
++	return e[high] << 16 | e[high + 4] << 8 | e[high + 8];
++}
++
++/* A manual EDATA echo can be hotter than PROTTC. Never route stage 3
++ * directly to reset, including during probe and resume. Preserve other bits.
++ */
++static bool mt6893_quiet(void __iomem *rgu)
++{
++	u32 mode, irq;
++	bool ok = false;
++
++	if (!rgu)
++		return false;
++	mutex_lock(&lvts_rgu_lock);
++	mode = readl(rgu + TOPRGU_REQ_MODE) & 0xffffff;
++	if (mode & TOPRGU_REQ_THERMAL)
++		writel((mode & ~TOPRGU_REQ_THERMAL) | TOPRGU_REQ_MODE_KEY,
++		       rgu + TOPRGU_REQ_MODE);
++	/* Do not switch IRQ routing to reset until the request is off. */
++	if (readl(rgu + TOPRGU_REQ_MODE) & TOPRGU_REQ_THERMAL)
++		goto out;
++	irq = readl(rgu + TOPRGU_REQ_IRQ_EN) & 0xffffff;
++	if (irq & TOPRGU_REQ_THERMAL)
++		writel((irq & ~TOPRGU_REQ_THERMAL) | TOPRGU_REQ_IRQ_KEY,
++		       rgu + TOPRGU_REQ_IRQ_EN);
++	ok = !(readl(rgu + TOPRGU_REQ_IRQ_EN) & TOPRGU_REQ_THERMAL) &&
++	     !(readl(rgu + TOPRGU_REQ_MODE) & TOPRGU_REQ_THERMAL);
++out:
++	mutex_unlock(&lvts_rgu_lock);
++	return ok;
++}
++
++static bool mt6893_idle(void __iomem *reg, u32 mask)
++{
++	int i;
++
++	for (i = 0; i < 100; i++) {
++		if (!(readl(reg) & mask))
++			return true;
++		udelay(2);
++	}
++	return false;
++}
++
++static bool mt6893_command(void __iomem *b, u32 word)
++{
++	writel(word, LVTS_CONFIG(b));
++	readl(LVTS_CONFIG(b));
++	udelay(word == 0x81020000 ? 5 : 3);
++	return mt6893_idle(LVTS_CONFIG(b), BIT(24));
++}
++
++static bool mt6893_sequence(void __iomem *b, const u16 *seq, size_t n)
++{
++	while (n--)
++		if (!mt6893_command(b, 0x81030000 | *seq++))
++			return false;
++	return true;
++}
++
++static void mt6893_stop(void __iomem *b)
++{
++	writel(0, LVTS_MONINT(b));
++	writel(0, LVTS_PROTTC(b));
++	writel(0, LVTS_MONCTL0(b));
++	writel(readl(LVTS_MONINTSTS(b)), LVTS_MONINTSTS(b));
++}
++
++static bool mt6893_stopped(void __iomem *b)
++{
++	return !readl(LVTS_MONINT(b)) && !readl(LVTS_PROTTC(b)) && !readl(LVTS_MONCTL0(b)) &&
++	       mt6893_idle(LVTS_MSRCTL1(b), 0x481) && mt6893_idle(LVTS_CONFIG(b), BIT(24) | BIT(25));
++}
++
++/* Bounds are diagnostic guardrails around vendor defaults 35000 and 2750,
++ * not silicon specifications. Do not silently substitute default fuses.
++ */
++static bool mt6893_calibrate(struct lvts_ctrl *c, int j)
++{
++	static const u16 single[] = { 0x0678, 0x07a6, 0x08f5, 0x08fc, 0x08f5 };
++	void __iomem *b = c->base;
++	u32 rc, ref = c->rc_ref;
++
++	if (!mt6893_command(b, 0x81030d00 | j) || !mt6893_sequence(b, single, ARRAY_SIZE(single)))
++		return false;
++	udelay(10);
++	if (!mt6893_command(b, 0x81030302))
++		return false;
++	udelay(30);
++	if (!mt6893_idle(LVTS_CONFIG(b), BIT(25)) || !mt6893_command(b, 0x81020000))
++		return false;
++	rc = readl(b + 0xb0) & 0xffffff;
++	udelay(5);
++	/* No range on the measured count: the vendor accepts any nonzero value
++	 * within 6 % of the fuse and uses the fuse otherwise, so the known junk
++	 * value 0x4000 (16384) falls through to the fuse instead of aborting. */
++	if (!rc || (u64)max(rc, ref) * 1000 / min(rc, ref) > 1061) {
++		c->rc_fallback |= BIT(j);
++		rc = ref;
++	}
++	c->edata[j] = (u64)rc * c->calibration[j] >> 14;
++	return mt6893_command(b, 0x810308f1);
++}
++
++/* Caller has enabled CLKEN. On any failure stop this controller, leave
++ * the shared IRQ and other controllers alone and send no recovery commands.
++ * Retry the whole sequence a few times from stop/idle/reset: one bad RC count,
++ * ID read or command timeout must not cost a controller until reboot.
++ */
++#define MT6893_SETUP_RETRIES	3
++
++static void mt6893_setup(struct device *dev, struct lvts_ctrl *c)
++{
++	static const u16 setup[] = {
++		0x0300, 0x0420, 0x0500, 0x0ac4, 0x0c7c, 0x098d,
++		0x08f5, 0x08fc, 0x08f5, 0x07a6, 0x0e00,
++	};
++	void __iomem *b = c->base;
++	const char *step = "idle";
++	const char *first_step = NULL;
++	int attempt, j;
++
++	for (attempt = 0; attempt < MT6893_SETUP_RETRIES; attempt++) {
++		step = "idle";
++		mt6893_stop(b);
++		if (!mt6893_stopped(b))
++			goto retry;
++		step = "fuses";
++		if (c->rc_ref < 1500 || c->rc_ref > 4500)
++			goto retry;
++		lvts_for_each_valid_sensor(j, c)
++			if (c->calibration[j] < 25000 || c->calibration[j] > 45000)
++				goto retry;
++		step = "reset/id";
++		if (!mt6893_command(b, 0x8103ffff) || !mt6893_command(b, 0x8502fc55) ||
++		    (readl(LVTS_ID(b)) & 0xff) != 0x81 + c->tc_id)
++			goto retry;
++		step = "device";
++		if (!mt6893_sequence(b, setup, ARRAY_SIZE(setup)))
++			goto retry;
++		step = "manual RC";
++		c->rc_fallback = 0;
++		lvts_for_each_valid_sensor(j, c)
++			if (!mt6893_calibrate(c, j))
++				goto retry;
++		if (!mt6893_command(b, 0x81030d10))
++			goto retry;
++		step = "EDATA";
++		lvts_for_each_valid_sensor(j, c) {
++			void __iomem *reg = LVTS_EDATA00(b) + 4 * j;
++
++			writel(c->edata[j], reg);
++			if (readl(reg) != c->edata[j])
++				goto retry;
++		}
++		step = "configuration";
++		writel(0, LVTS_MONCTL0(b));
++		writel(0x13121110, LVTS_TSSEL(b));
++		writel(0x300, LVTS_CALSCALE(b));
++		if (!mt6893_command(b, 0x810306b8))
++			goto retry;
++		writel(0x10000c, LVTS_MONCTL1(b));
++		writel(0x10001, LVTS_MONCTL2(b));
++		/* Keep periodic measurements, but never mix echoes into a plausible vote. */
++		writel(0, LVTS_MSRCTL0(b));
++		udelay(1);
++		if (readl(LVTS_TSSEL(b)) != 0x13121110 || readl(LVTS_CALSCALE(b)) != 0x300 ||
++		    readl(LVTS_MONCTL1(b)) != 0x10000c || readl(LVTS_MONCTL2(b)) != 0x10001 ||
++		    readl(LVTS_MSRCTL0(b)) || readl(LVTS_MONINT(b)) || readl(LVTS_PROTTC(b)))
++			goto retry;
++		step = "enable";
++		writel(readl(LVTS_MONINTSTS(b)), LVTS_MONINTSTS(b));
++		writel(BIT(9) | c->valid_sensor_mask, LVTS_MONCTL0(b));
++		if (readl(LVTS_MONCTL0(b)) != (BIT(9) | c->valid_sensor_mask))
++			goto retry;
++		if (c->rc_fallback)
++			dev_warn(dev, "LVTS TC%u: using fuse RC for mask %#x\n", c->tc_id, c->rc_fallback);
++		return;
++retry:
++		if (!first_step)
++			first_step = step;
++		mt6893_stop(b);
++		if (attempt + 1 < MT6893_SETUP_RETRIES) {
++			/* a disturbance longer than the command waits would otherwise
++			 * defeat all three attempts back to back */
++			usleep_range(10000, 20000);
++			dev_warn(dev, "LVTS TC%u setup attempt %d/%d failed at %s, retrying\n",
++				 c->tc_id, attempt + 1, MT6893_SETUP_RETRIES, step);
++		}
++	}
++	c->setup_failed = true;
++	dev_crit(dev, "LVTS TC%u failed at %s after %d attempts: disabled, NOT protected; reboot required\n",
++		 c->tc_id, first_step ? first_step : step, MT6893_SETUP_RETRIES);
++}
++#endif
 diff --git a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
-index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c34b536f07 100644
+index dac3cd7311b44bc50765f7a8faa056d78c724845..def333a497430f8f667d140d3465ef8c662600b7 100644
 --- a/drivers/thermal/mediatek/lvts_thermal.c
 +++ b/drivers/thermal/mediatek/lvts_thermal.c
-@@ -13,16 +13,19 @@
+@@ -13,16 +13,22 @@
  #include <linux/interrupt.h>
  #include <linux/iopoll.h>
  #include <linux/kernel.h>
 +#include <linux/ktime.h>
++#include <linux/module.h>
  #include <linux/nvmem-consumer.h>
++#include <linux/notifier.h>
  #include <linux/of.h>
  #include <linux/of_address.h>
  #include <linux/platform_device.h>
  #include <linux/reset.h>
++#include <linux/suspend.h>
 +#include <linux/sysfs.h>
  #include <linux/thermal.h>
  #include <linux/workqueue.h>
@@ -197,7 +419,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  
  #define LVTS_MONCTL0(__base)	(__base + 0x0000)
  #define LVTS_MONCTL1(__base)	(__base + 0x0004)
-@@ -66,11 +69,6 @@
+@@ -66,11 +72,6 @@
  #define LVTS_PROTTC(__base)		(__base + 0x00CC)
  #define LVTS_CLKEN(__base)		(__base + 0x00E4)
  
@@ -209,13 +431,15 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  #define LVTS_TSSEL_CONF				0x13121110
  #define LVTS_CALSCALE_CONF			0x300
  
-@@ -110,12 +108,13 @@
+@@ -109,13 +110,14 @@
+ 
  /*
   * MT6893: a measurement register sometimes holds the sensor's EDATA calibration
-  * word instead of a measurement (seen on every controller, up to ~50 % of the
+- * word instead of a measurement (seen on every controller, up to ~50 % of the
 - * reads on the 4-sensor MCU one; it decodes to about -260 C). Such reads are
 - * dropped and retried, then the last good value (if recent) is reported.
-+ * reads on the 4-sensor MCU one; it decodes to about -260 C), or zero (280 C).
++ * word instead of a measurement. The original fuse echo looks cold,
++ * the manual echo looks dangerously hot, and zero decodes as 280 C.
 + * Such reads are dropped and retried, then the last good value (if recent) is
 + * reported.
   */
@@ -228,7 +452,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  
  /*
   * Hardware thermal reset (vendor lvts_set_tc_trigger_hw_protect()): stage 3
-@@ -136,25 +135,37 @@
+@@ -136,26 +138,56 @@
  #define LVTS_HWP_MAX_TEMP		125000
  /*
   * hw_reset_mode 3: the stage 3 comparator sometimes trips on one bogus sample
@@ -262,9 +486,28 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 -static int hw_reset_mode = 2;
 +static int hw_reset_mode = 3;
  module_param(hw_reset_mode, int, 0444);
- MODULE_PARM_DESC(hw_reset_mode, "0: off, 1: arm the stage 3 interrupt only (log, no reset), 2: hardware reset, 3: reset only if the sensors confirm the temperature");
+-MODULE_PARM_DESC(hw_reset_mode, "0: off, 1: arm the stage 3 interrupt only (log, no reset), 2: hardware reset, 3: reset only if the sensors confirm the temperature");
++MODULE_PARM_DESC(hw_reset_mode, "0: off, 1: log only, 2: hardware reset (sensor-confirmed on MT6893), 3: sensor-confirmed reset");
  static DEFINE_MUTEX(lvts_rgu_lock);
  static int lvts_rgu_users;
+ 
++/*
++ * MT6893 resume does not re-run the device setup, so a converter that drops its
++ * manual calibration while the clock is gated could read ~239 C and restart the
++ * phone. Refuse suspend early (PM_SUSPEND_PREPARE, before any device sleeps) and
++ * again in the noirq callback as a second barrier. Registered once per module.
++ */
++static int lvts_pm(struct notifier_block *nb, unsigned long event, void *data)
++{
++	if (event == PM_SUSPEND_PREPARE || event == PM_HIBERNATION_PREPARE) {
++		pr_info("lvts: MT6893 suspend refused until resume re-runs the device setup\n");
++		return notifier_from_errno(-EBUSY);
++	}
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block lvts_pm_nb = { .notifier_call = lvts_pm };
++static bool lvts_pm_registered;
 +/*
 + * MONINT is modified by thermal zone updates, the interrupt thread and the hwp works.
 + * Also protects lvts_ctrl::hwp_armed, ::hwp_checking, ::hwp_sts and lvts_domain::hwp_stopped.
@@ -273,15 +516,17 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +/* sample statistics, last good readings and the list of domains with a reset threshold */
 +static DEFINE_SPINLOCK(lvts_hwp_lock);
 +static LIST_HEAD(lvts_hwp_domains);
- 
++
  #define LVTS_MAX_CAL_OFFSETS		3
  #define LVTS_NUM_CAL_OFFSETS_MT7988	3
-@@ -213,7 +224,13 @@ struct lvts_data {
+ #define LVTS_NUM_CAL_OFFSETS_MT8196	2
+@@ -213,7 +245,14 @@ struct lvts_data {
  	int gt_calib_bit_offset;
  	unsigned int def_calibration;
  	u16 msr_offset;
 -	bool drop_echo;		/* drop reads that echo the EDATA calibration word */
-+	bool check_samples;	/* drop unusable reads, see lvts_hwp_classify() */
++	bool check_samples;	/* MT6893 manual RC and checked readings */
++	u8 first_tc;		/* global ID, MCU 0..2, AP 3..6 */
 +	/* sampling, see lvts_ctrl_configure(); all zero: one sample, no delays */
 +	u8 hw_filter;
 +	u16 period_unit;
@@ -291,7 +536,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  };
  
  struct lvts_sensor {
-@@ -224,9 +241,11 @@ struct lvts_sensor {
+@@ -224,24 +263,46 @@ struct lvts_sensor {
  	int dt_id;
  	int low_thresh;
  	int high_thresh;
@@ -305,7 +550,19 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  };
  
  struct lvts_ctrl {
-@@ -239,9 +258,23 @@ struct lvts_ctrl {
+ 	struct lvts_sensor sensors[LVTS_SENSOR_MAX];
+ 	const struct lvts_data *lvts_data;
+-	u32 calibration[LVTS_SENSOR_MAX];
++	u32 calibration[LVTS_SENSOR_MAX]; /* original fuse R */
++	u32 edata[LVTS_SENSOR_MAX];       /* actual programmed R * RC / 16384 */
++	u32 rc_ref;
++	u8 tc_id, rc_fallback;
++	bool setup_failed;
++	bool hwp_ready;		/* threshold validated on this controller */
++	bool hwp_reported;
+ 	u8 valid_sensor_mask;
+ 	int mode;
+ 	void __iomem *base;
  	int low_thresh;
  	int high_thresh;
  	int hwp_sensor;
@@ -332,7 +589,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  };
  
  struct lvts_domain {
-@@ -253,10 +286,14 @@ struct lvts_domain {
+@@ -253,10 +314,14 @@ struct lvts_domain {
  	size_t calib_len;
  	u8 *calib;
  	struct device *dev;
@@ -347,10 +604,17 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	struct delayed_work hwp_work;
  #ifdef CONFIG_DEBUG_FS
  	struct dentry *dom_dentry;
-@@ -405,6 +442,80 @@ static u32 lvts_temp_to_raw_mt8196(int temperature, int temp_factor)
+@@ -405,6 +470,90 @@ static u32 lvts_temp_to_raw_mt8196(int temperature, int temp_factor)
  	return div_s64((s64)temp_factor << 14, raw_temp);
  }
  
++#include "lvts_mt6893.h"
++
++static bool lvts_confirmed(const struct lvts_ctrl *c)
++{
++	return hw_reset_mode == 3 || (hw_reset_mode == 2 && c->lvts_data->check_samples);
++}
++
 +static u64 lvts_now_ms(void)
 +{
 +	return ktime_to_ms(ktime_get_boottime());
@@ -372,7 +636,10 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +	enum lvts_hwp_class class;
 +
 +	*temp = lvts_raw_to_temp(value, lvts_ctrl->lvts_data);
-+	class = lvts_hwp_classify(value, lvts_ctrl->calibration[id], *temp, lvts_ctrl->hwp_temp);
++	class = lvts_hwp_classify(value, lvts_ctrl->calibration[id], lvts_ctrl->edata[id],
++				  lvts_ctrl->lvts_data->check_samples ?
++				  readl(lvts_ctrl->base + 0xb0 + 4 * id) : 0,
++				  *temp, lvts_ctrl->hwp_temp);
 +
 +	spin_lock(&lvts_hwp_lock);
 +	lvts_ctrl->samples[class]++;
@@ -404,7 +671,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +		if (!lvts_hwp_usable(class))
 +			continue;
 +		/* works before stage 3 is armed, and if the comparator never fires */
-+		if (lvts_ctrl->hwp_temp && hw_reset_mode == 3 &&
++		if (lvts_ctrl->hwp_temp && lvts_confirmed(lvts_ctrl) &&
 +		    lvts_hwp_poll_hot(&lvts_sensor->poll, class, lvts_now_ms()))
 +			lvts_hwp_restart(lvts_ctrl, "zone polling", *temp);
 +		return 0;
@@ -419,7 +686,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +	spin_unlock(&lvts_hwp_lock);
 +
 +	/* unreadable: the comparator cannot be trusted with this sensor either */
-+	if (ret && smp_load_acquire(&lvts_ctrl->hwp_temp) && hw_reset_mode == 3)
++	if (ret && smp_load_acquire(&lvts_ctrl->hwp_temp) && lvts_confirmed(lvts_ctrl))
 +		lvts_hwp_start_check(lvts_ctrl, 0);
 +
 +	return ret;
@@ -428,19 +695,21 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
  {
  	struct lvts_sensor *lvts_sensor = thermal_zone_device_priv(tz);
-@@ -413,7 +524,10 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+@@ -413,7 +562,12 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
  	const struct lvts_data *lvts_data = lvts_ctrl->lvts_data;
  	void __iomem *msr = lvts_sensor->msr;
  	u32 value;
 -	int rc, i;
 +	int rc;
 +
++	if (lvts_ctrl->setup_failed)
++		return -EAGAIN;
 +	if (lvts_data->check_samples)
 +		return lvts_get_checked_temp(lvts_ctrl, lvts_sensor, temp);
  
  	/*
  	 * Measurement registers:
-@@ -426,24 +540,8 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+@@ -426,24 +580,8 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
  	 * 16	: Valid temperature
  	 * 15-0	: Raw temperature
  	 */
@@ -467,7 +736,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  
  	/*
  	 * As the thermal zone temperature will read before the
-@@ -460,8 +558,6 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
+@@ -460,8 +598,6 @@ static int lvts_get_temp(struct thermal_zone_device *tz, int *temp)
  		return -EAGAIN;
  
  	*temp = lvts_raw_to_temp(value, lvts_data);
@@ -476,7 +745,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  
  	return 0;
  }
-@@ -483,6 +579,7 @@ static void lvts_update_irq_mask(struct lvts_ctrl *lvts_ctrl)
+@@ -483,6 +619,7 @@ static void lvts_update_irq_mask(struct lvts_ctrl *lvts_ctrl)
  	u32 value = 0;
  	int i;
  
@@ -484,7 +753,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	value = readl(LVTS_MONINT(lvts_ctrl->base));
  
  	lvts_for_each_valid_sensor(i, lvts_ctrl) {
-@@ -506,6 +603,7 @@ static void lvts_update_irq_mask(struct lvts_ctrl *lvts_ctrl)
+@@ -506,6 +643,7 @@ static void lvts_update_irq_mask(struct lvts_ctrl *lvts_ctrl)
  	}
  
  	writel(value, LVTS_MONINT(lvts_ctrl->base));
@@ -492,7 +761,16 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  }
  
  static bool lvts_should_update_thresh(struct lvts_ctrl *lvts_ctrl, int high)
-@@ -610,42 +708,196 @@ static void lvts_hwp_dump(struct lvts_ctrl *lvts_ctrl, u32 sts)
+@@ -535,6 +673,8 @@ static int lvts_set_trips(struct thermal_zone_device *tz, int low, int high)
+ 	u32 raw_high = lvts_temp_to_raw(high, lvts_data);
+ 	bool should_update_thresh;
+ 
++	if (lvts_ctrl->setup_failed)
++		return 0;
+ 	lvts_sensor->low_thresh = low;
+ 	lvts_sensor->high_thresh = high;
+ 
+@@ -610,42 +750,203 @@ static void lvts_hwp_dump(struct lvts_ctrl *lvts_ctrl, u32 sts)
  	}
  }
  
@@ -508,8 +786,9 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 -	for (k = 0; k < LVTS_HWP_CONFIRM_ROUNDS; k++) {
 -		int max = INT_MIN;
 +	lockdep_assert_held(&lvts_monint_lock);
-+	lvts_ctrl->hwp_armed = enable;
 +	writel(enable ? value | LVTS_MONINT_STAGE3 : value, monint);
++	lvts_ctrl->hwp_armed = enable && (!lvts_ctrl->lvts_data->check_samples ||
++					  (readl(monint) & LVTS_MONINT_STAGE3));
 +}
  
 -		lvts_for_each_valid_sensor(j, lvts_ctrl) {
@@ -535,8 +814,14 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +static void lvts_hwp_arm(struct lvts_ctrl *lvts_ctrl)
 +{
 +	spin_lock(&lvts_monint_lock);
-+	if (lvts_ctrl->domain->hwp_armed && !lvts_ctrl->hwp_checking)
++	if ((lvts_ctrl->lvts_data->check_samples ? lvts_ctrl->hwp_ready : lvts_ctrl->domain->hwp_armed) &&
++	    !lvts_ctrl->domain->hwp_stopped && !lvts_ctrl->hwp_checking)
 +		__lvts_hwp_stage3_enable(lvts_ctrl, true);
++	if (lvts_ctrl->hwp_ready && !lvts_ctrl->hwp_armed &&
++	    !lvts_ctrl->hwp_checking && !lvts_ctrl->domain->hwp_stopped) {
++		lvts_ctrl->hwp_ready = false;
++		schedule_delayed_work(&lvts_ctrl->domain->hwp_work, 0);
++	}
 +	spin_unlock(&lvts_monint_lock);
 +}
 +
@@ -653,15 +938,15 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +		lvts_ctrl->hwp_event = true;
 +		lvts_hwp_dump(lvts_ctrl, sts);
 +	}
- 
--	writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(base));
--	writel(readl(LVTS_MONINT(base)) | LVTS_MONINT_STAGE3, LVTS_MONINT(base));
++
 +	for (i = 0; i < sweeps && verdict == LVTS_HWP_UNKNOWN; i++) {
 +		if (i)
 +			usleep_range(LVTS_HWP_SWEEP_US, LVTS_HWP_SWEEP_US + 500);
 +		verdict = lvts_hwp_sample(lvts_ctrl, &t);
 +	}
-+
+ 
+-	writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(base));
+-	writel(readl(LVTS_MONINT(base)) | LVTS_MONINT_STAGE3, LVTS_MONINT(base));
 +	if (verdict == LVTS_HWP_IS_HOT)
 +		lvts_hwp_restart(lvts_ctrl, lvts_ctrl->hwp_event ? "stage 3 and sensors" : "sensor check", t);
 +
@@ -715,12 +1000,17 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  }
  
  static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
-@@ -724,27 +976,23 @@ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
+@@ -724,27 +1025,28 @@ static irqreturn_t lvts_ctrl_irq_handler(struct lvts_ctrl *lvts_ctrl)
  	 */
  	value = readl(LVTS_MONINTSTS(lvts_ctrl->base));
  
 -	if (value & LVTS_MONINTSTS_STAGE3) {
-+	if ((value & LVTS_MONINTSTS_STAGE3) && lvts_ctrl->hwp_temp && hw_reset_mode == 3) {
++	if (lvts_ctrl->setup_failed) {
++		if (value)
++			writel(value, LVTS_MONINTSTS(lvts_ctrl->base));
++		return value ? IRQ_HANDLED : IRQ_NONE;
++	}
++	if ((value & LVTS_MONINTSTS_STAGE3) && lvts_ctrl->hwp_temp && lvts_confirmed(lvts_ctrl)) {
 +		/*
 +		 * If the interrupt is off (check running, or not armed yet) leave
 +		 * the status alone: it raises the interrupt once that is enabled.
@@ -757,7 +1047,28 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  		iret = IRQ_HANDLED;
  	}
  
-@@ -1360,6 +1608,7 @@ static int lvts_ctrl_calibrate(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1134,6 +1436,8 @@ static int lvts_ctrl_init(struct device *dev, struct lvts_domain *lvts_td,
+ 	if (ret)
+ 		return ret;
+ 
++	if (lvts_data->check_samples && lvts_td->calib_len < 88)
++		return -EINVAL;
+ 	ret = lvts_golden_temp_init(dev, lvts_td->calib, lvts_data);
+ 	if (ret)
+ 		return ret;
+@@ -1146,6 +1450,11 @@ static int lvts_ctrl_init(struct device *dev, struct lvts_domain *lvts_td,
+ 
+ 		lvts_ctrl[i].base = lvts_td->base + lvts_data->lvts_ctrl[i].offset;
+ 		lvts_ctrl[i].lvts_data = lvts_data;
++		if (lvts_data->check_samples) {
++			lvts_ctrl[i].tc_id = lvts_data->first_tc + i;
++			if (lvts_td->calib[3] && lvts_td->calib[3] < LVTS_GOLDEN_TEMP_MAX)
++				lvts_ctrl[i].rc_ref = mt6893_rc_ref(lvts_td->calib, lvts_ctrl[i].tc_id);
++		}
+ 
+ 		ret = lvts_sensor_init(dev, &lvts_ctrl[i],
+ 				       &lvts_data->lvts_ctrl[i]);
+@@ -1360,6 +1669,7 @@ static int lvts_ctrl_calibrate(struct device *dev, struct lvts_ctrl *lvts_ctrl)
  
  static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
  {
@@ -765,7 +1076,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	u32 value;
  
  	/*
-@@ -1400,8 +1649,8 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1400,8 +1710,8 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
  	 * 6-8  : Sensor2 filter
  	 * 9-11 : Sensor3 filter
  	 */
@@ -776,7 +1087,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	writel(value, LVTS_MSRCTL0(lvts_ctrl->base));
  
  	/*
-@@ -1444,7 +1693,7 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1444,7 +1754,7 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
  	 *       9 - 0  : Period unit
  	 *
  	 */
@@ -785,7 +1096,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	writel(value, LVTS_MONCTL1(lvts_ctrl->base));
  
  	/*
-@@ -1457,9 +1706,15 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+@@ -1457,9 +1767,15 @@ static int lvts_ctrl_configure(struct device *dev, struct lvts_ctrl *lvts_ctrl)
  	 *       9-0  : Interval unit in PERIOD_UNIT between each sensor
  	 *
  	 */
@@ -802,7 +1113,45 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	return lvts_irq_init(lvts_ctrl);
  }
  
-@@ -1670,33 +1925,68 @@ static void lvts_hwp_clear(struct lvts_domain *lvts_td)
+@@ -1491,6 +1807,11 @@ static int lvts_ctrl_start(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+ 			 * device tree. It is not an error from the
+ 			 * thermal OF code POV, we just continue.
+ 			 */
++			if (lvts_ctrl->lvts_data->check_samples) {
++				dev_crit(dev, "LVTS TC%u: zone %d registration failed: %ld\n",
++					 lvts_ctrl->tc_id, dt_id, PTR_ERR(tz));
++				continue;
++			}
+ 			if (PTR_ERR(tz) == -ENODEV)
+ 				continue;
+ 
+@@ -1518,6 +1839,10 @@ static int lvts_ctrl_start(struct device *dev, struct lvts_ctrl *lvts_ctrl)
+ 		sensor_map |= sensor_bitmap[i];
+ 	}
+ 
++	/* Already enabled and verified, or deliberately stopped on failure. */
++	if (lvts_ctrl->lvts_data->check_samples)
++		return 0;
++
+ 	/*
+ 	 * The initialization of the thermal zones give us
+ 	 * which sensor point to enable. If any thermal zone
+@@ -1589,6 +1914,14 @@ static int lvts_domain_init(struct device *dev, struct lvts_domain *lvts_td,
+ 			return ret;
+ 		}
+ 
++		if (lvts_data->check_samples) {
++			mt6893_setup(dev, lvts_ctrl);
++			ret = lvts_ctrl_start(dev, lvts_ctrl);
++			if (ret)
++				return ret;
++			continue;
++		}
++
+ 		ret = lvts_ctrl_connect(dev, lvts_ctrl);
+ 		if (ret) {
+ 			dev_dbg(dev, "Failed to connect to LVTS controller");
+@@ -1670,33 +2003,73 @@ static void lvts_hwp_clear(struct lvts_domain *lvts_td)
  	int i;
  
  	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
@@ -810,6 +1159,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 -
 -		writel(readl(LVTS_MONINT(base)) & ~LVTS_MONINT_STAGE3, LVTS_MONINT(base));
 -		writel(0, LVTS_PROTTC(base));
++		lvts_td->lvts_ctrl[i].hwp_ready = false;
 +		lvts_hwp_stage3_enable(&lvts_td->lvts_ctrl[i], false);
 +		writel(0, LVTS_PROTTC(lvts_td->lvts_ctrl[i].base));
  	}
@@ -835,7 +1185,8 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +	lvts_td->hwp_stopped_ms = lvts_now_ms();
  	if (!lvts_td->hwp_armed)
  		return;
- 	if (hw_reset_mode == 2)
+-	if (hw_reset_mode == 2)
++	if (hw_reset_mode == 2 && !lvts_td->lvts_ctrl[0].lvts_data->check_samples)
  		lvts_rgu_thermal_reset(lvts_td->rgu, false);
  	lvts_hwp_clear(lvts_td);
 -	if (hw_reset_mode == 3)
@@ -860,6 +1211,10 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
 +		struct lvts_ctrl *lvts_ctrl = &lvts_td->lvts_ctrl[i];
 +
++		if (lvts_ctrl->setup_failed) {
++			lvts_ctrl->hwp_checking = false;
++			continue;
++		}
 +		if (!lvts_ctrl->hwp_checking)
 +			continue;
 +		/* three new samples take 15 ms, so do without the ones from before */
@@ -881,7 +1236,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  
  	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
  		struct lvts_ctrl *lvts_ctrl = &lvts_td->lvts_ctrl[i];
-@@ -1710,10 +2000,12 @@ static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
+@@ -1710,10 +2083,12 @@ static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
  				continue;
  			}
  			for (k = 0; k < 3; k++) {
@@ -898,7 +1253,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  					return false;
  				}
  				msleep(20);
-@@ -1723,6 +2015,21 @@ static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
+@@ -1723,6 +2098,111 @@ static bool lvts_hwp_sensors_sane(struct lvts_domain *lvts_td)
  	return true;
  }
  
@@ -917,12 +1272,108 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
 +}
 +
++/* Never use a zone retry cache as arming evidence. Each channel must supply
++ * three valid, plausible, below-margin conversions in this bounded window.
++ */
++static bool mt6893_sane(struct lvts_ctrl *c)
++{
++	u8 votes[LVTS_SENSOR_MAX] = { };
++	int i, j, t;
++
++	for (i = 0; i < LVTS_HWP_WINDOW; i++) {
++		bool done = true;
++
++		if (i)
++			usleep_range(LVTS_HWP_SWEEP_US, LVTS_HWP_SWEEP_US + 500);
++		lvts_for_each_valid_sensor(j, c) {
++			enum lvts_hwp_class class;
++
++			if (!c->sensors[j].tz)
++				return false;
++			class = lvts_take_sample(c, j, readl(c->sensors[j].msr), &t);
++			if (lvts_hwp_usable(class)) {
++				if (t < -20000 || t > c->hwp_temp - LVTS_HWP_NEAR_MARGIN)
++					return false;
++				votes[j]++;
++			}
++			if (votes[j] < LVTS_HWP_NEED)
++				done = false;
++		}
++		if (done)
++			return true;
++	}
++	return false;
++}
++
++static bool mt6893_arm(struct lvts_ctrl *c, u32 raw)
++{
++	void __iomem *b = c->base;
++	u32 v;
++	bool armed = false;
++
++	if (READ_ONCE(c->hwp_checking) || READ_ONCE(c->hwp_degraded) || !mt6893_sane(c))
++		return false;
++	spin_lock(&lvts_monint_lock);
++	if (c->domain->hwp_stopped || c->hwp_checking)
++		goto out;
++	v = (readl(LVTS_PROTCTL(b)) & ~GENMASK(19, 0)) | LVTS_PROTCTL_SEL_SENSOR(c->hwp_sensor);
++	writel(v, LVTS_PROTCTL(b));
++	writel(raw, LVTS_PROTTC(b));
++	if (readl(LVTS_PROTTC(b)) != raw || readl(LVTS_PROTCTL(b)) != v)
++		goto out;
++	writel(LVTS_MONINTSTS_STAGE3, LVTS_MONINTSTS(b));
++	__lvts_hwp_stage3_enable(c, true);
++	armed = c->hwp_armed;
++	c->hwp_ready = armed;
++out:
++	spin_unlock(&lvts_monint_lock);
++	return armed;
++}
++
++static void mt6893_arm_domain(struct lvts_domain *td, u32 raw)
++{
++	bool retry = false;
++	int i;
++
++	/* The domain flag means there may be thresholds to clear on suspend.
++	 * Only the per-controller flags describe actual protection.
++	 */
++	td->hwp_armed = true;
++	for (i = 0; i < td->num_lvts_ctrl; i++) {
++		struct lvts_ctrl *c = &td->lvts_ctrl[i];
++
++		if (c->setup_failed || READ_ONCE(c->hwp_ready))
++			continue;
++		if (mt6893_arm(c, raw)) {
++			dev_info(td->dev, "ctrl %d: stage 3 interrupt armed at %d mC (raw %#x)\n",
++				 i, td->hwp_temp, raw);
++			c->hwp_reported = false;
++			continue;
++		}
++		if (!c->hwp_reported) {
++			dev_warn(td->dev, "ctrl %d: stage 3 NOT armed, retrying fresh sanity and register checks\n", i);
++			c->hwp_reported = true;
++		}
++		if (lvts_confirmed(c))
++			lvts_hwp_start_check(c, 0);
++		retry = true;
++	}
++	if (retry && !READ_ONCE(td->hwp_stopped))
++		schedule_delayed_work(&td->hwp_work, msecs_to_jiffies(1000));
++}
++
  static void lvts_hwp_work(struct work_struct *work)
  {
  	struct lvts_domain *lvts_td = container_of(to_delayed_work(work),
-@@ -1732,10 +2039,7 @@ static void lvts_hwp_work(struct work_struct *work)
+@@ -1731,11 +2211,13 @@ static void lvts_hwp_work(struct work_struct *work)
+ 	u32 raw = lvts_temp_to_raw(lvts_td->hwp_temp, lvts_data) & 0x7fff;
  	int i;
  
++	if (lvts_data->check_samples) {
++		mt6893_arm_domain(lvts_td, raw);
++		return;
++	}
++
  	if (!lvts_hwp_sensors_sane(lvts_td)) {
 -		if (++lvts_td->hwp_tries < LVTS_HWP_TRIES)
 -			schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
@@ -932,7 +1383,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  		return;
  	}
  
-@@ -1745,21 +2049,32 @@ static void lvts_hwp_work(struct work_struct *work)
+@@ -1745,21 +2227,32 @@ static void lvts_hwp_work(struct work_struct *work)
  		void __iomem *base = lvts_td->lvts_ctrl[i].base;
  		u32 v = readl(LVTS_PROTCTL(base)) & ~(GENMASK(19, 16) | GENMASK(15, 0));
  
@@ -971,7 +1422,7 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  			return;
  		}
  	}
-@@ -1767,6 +2082,7 @@ static void lvts_hwp_work(struct work_struct *work)
+@@ -1767,27 +2260,28 @@ static void lvts_hwp_work(struct work_struct *work)
  	if (hw_reset_mode == 2)
  		lvts_rgu_thermal_reset(lvts_td->rgu, true);
  	lvts_td->hwp_armed = true;
@@ -979,31 +1430,64 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	dev_info(lvts_td->dev, "hardware thermal %s armed at %d mC (raw 0x%x)\n",
  		 hw_reset_mode == 2 ? "reset" : hw_reset_mode == 3 ? "stage 3 interrupt (sensor-confirmed reset)" :
  		 "stage 3 interrupt (no reset)",
-@@ -1778,7 +2094,7 @@ static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
+ 		 lvts_td->hwp_temp, raw);
+ }
+ 
+-static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
++static void lvts_hwp_prepare(struct device *dev, struct lvts_domain *lvts_td, bool manual)
+ {
  	struct device_node *np;
  	struct resource res;
  	u32 t = 0;
--	int ret;
-+	int i, ret;
+ 	int ret;
  
- 	if (!hw_reset_mode || !hw_reset_temp)
+-	if (!hw_reset_mode || !hw_reset_temp)
+-		return;
+-	of_property_read_u32(dev->of_node, "mediatek,hw-reset-temp-millicelsius", &t);
+-	if (hw_reset_temp > 0)
+-		t = hw_reset_temp;
+-	if (!t)
++	if (hw_reset_mode && hw_reset_temp) {
++		of_property_read_u32(dev->of_node, "mediatek,hw-reset-temp-millicelsius", &t);
++		if (hw_reset_temp > 0)
++			t = hw_reset_temp;
++	}
++	if (!manual && !t)
  		return;
-@@ -1809,9 +2125,61 @@ static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
+-	if (t < LVTS_HWP_MIN_TEMP || t > LVTS_HWP_MAX_TEMP) {
++	if (t && (t < LVTS_HWP_MIN_TEMP || t > LVTS_HWP_MAX_TEMP)) {
+ 		dev_err(dev, "hardware reset temperature %u mC out of range\n", t);
+ 		return;
+ 	}
+@@ -1808,10 +2302,74 @@ static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
+ 	}
  	lvts_td->dev = dev;
  	lvts_td->hwp_temp = t;
++}
++
++static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
++{
++	bool manual = lvts_td->lvts_ctrl[0].lvts_data->check_samples;
++	int i;
++
++	if (!manual)
++		lvts_hwp_prepare(dev, lvts_td, false);
++	if (!lvts_td->hwp_temp)
++		return;
  	INIT_DELAYED_WORK(&lvts_td->hwp_work, lvts_hwp_work);
+-	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
 +	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
 +		lvts_td->lvts_ctrl[i].domain = lvts_td;
 +		INIT_DELAYED_WORK(&lvts_td->lvts_ctrl[i].hwp_check, lvts_hwp_check_work);
 +		/* from here on zone reads act on heat, before stage 3 is armed */
-+		smp_store_release(&lvts_td->lvts_ctrl[i].hwp_temp, (int)t);
++		smp_store_release(&lvts_td->lvts_ctrl[i].hwp_temp, lvts_td->hwp_temp);
 +	}
 +	spin_lock(&lvts_hwp_lock);
 +	list_add(&lvts_td->hwp_node, &lvts_hwp_domains);
 +	spin_unlock(&lvts_hwp_lock);
- 	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
- }
- 
++	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(manual ? 100 : LVTS_HWP_DELAY_MS));
++}
++
 +/* One line per controller: state, false alarms, runs without a verdict, reads by kind */
 +static ssize_t hwp_status_show(struct device *dev, struct device_attribute *attr, char *buf)
 +{
@@ -1018,12 +1502,13 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +		memcpy(n, c->samples, sizeof(n));
 +		spin_unlock(&lvts_hwp_lock);
 +		len += sysfs_emit_at(buf, len,
-+				     "ctrl%d armed=%d checking=%d degraded=%d polled=%d false_alarms=%u unknown=%u degradations=%u not_valid=%u zero=%u echo=%u cold=%u cool=%u near=%u hot=%u\n",
++				     "ctrl%d armed=%d checking=%d degraded=%d polled=%d false_alarms=%u unknown=%u degradations=%u not_valid=%u zero=%u echo=%u cold=%u cool=%u near=%u hot=%u setup_failed=%d rc_ref=%u fallback=%#x edata=%u,%u,%u,%u\n",
 +				     i, c->hwp_armed, c->hwp_checking, c->hwp_degraded, c->hwp_polled,
 +				     c->hwp_false, c->hwp_unknown, c->hwp_degradations,
 +				     n[LVTS_HWP_NOT_VALID], n[LVTS_HWP_ZERO], n[LVTS_HWP_ECHO],
 +				     n[LVTS_HWP_COLD], n[LVTS_HWP_COOL], n[LVTS_HWP_NEAR],
-+				     n[LVTS_HWP_HOT]);
++				     n[LVTS_HWP_HOT], c->setup_failed, c->rc_ref, c->rc_fallback,
++				     c->edata[0], c->edata[1], c->edata[2], c->edata[3]);
 +	}
 +	return len;
 +}
@@ -1039,8 +1524,8 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +	struct lvts_domain *lvts_td = dev_get_drvdata(kobj_to_dev(kobj));
 +
 +	return lvts_td && lvts_td->rgu ? attr->mode : 0;
-+}
-+
+ }
+ 
 +static const struct attribute_group lvts_group = {
 +	.attrs = lvts_attrs,
 +	.is_visible = lvts_attr_visible,
@@ -1050,7 +1535,31 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  static int lvts_probe(struct platform_device *pdev)
  {
  	const struct lvts_data *lvts_data;
-@@ -1876,6 +2244,7 @@ static int lvts_probe(struct platform_device *pdev)
+@@ -1861,7 +2419,22 @@ static int lvts_probe(struct platform_device *pdev)
+ 	if (irq < 0)
+ 		return irq;
+ 
+-	golden_temp_offset = lvts_data->temp_offset;
++	/* Do not transiently change the first domain's conversion during the second probe. */
++	if (!lvts_data->check_samples) {
++		golden_temp_offset = lvts_data->temp_offset;
++	} else {
++		lvts_hwp_prepare(dev, lvts_td, true);
++		if ((hw_reset_mode && hw_reset_temp && !lvts_td->hwp_temp) ||
++		    !mt6893_quiet(lvts_td->rgu))
++			return dev_err_probe(dev, -EINVAL, "MT6893 TOPRGU/threshold preflight failed, domain unprotected\n");
++		if (hw_reset_mode == 2)
++			dev_warn(dev, "MT6893: requiring sensor confirmation instead of direct reset\n");
++		if (!lvts_pm_registered) {
++			if (register_pm_notifier(&lvts_pm_nb))
++				return dev_err_probe(dev, -ENOMEM, "failed to register the suspend veto\n");
++			lvts_pm_registered = true;
++		}
++	}
+ 
+ 	ret = lvts_domain_init(dev, lvts_td, lvts_data);
+ 	if (ret)
+@@ -1876,10 +2449,24 @@ static int lvts_probe(struct platform_device *pdev)
  	if (ret)
  		return ret;
  
@@ -1058,12 +1567,31 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
  	platform_set_drvdata(pdev, lvts_td);
  
  	lvts_hwp_setup(dev, lvts_td);
-@@ -1891,8 +2260,14 @@ static void lvts_remove(struct platform_device *pdev)
+ 
++	/*
++	 * Unloading and reloading this driver leaves the converters stuck until
++	 * reboot (a failed rmmod cuts the clock while sensing runs, and the port
++	 * has no usable block reset for MT6893: the infra reset controller is only
++	 * described up to bank 3, so the AP/MCU thermal resets in bank 4 are
++	 * absent, and a shared MCU/SSPM reader has not been ruled out). Pin the
++	 * module so rmmod fails with "module is in use" instead of bricking the
++	 * sensors. Sysfs unbind is blocked by suppress_bind_attrs; system suspend
++	 * is refused on MT6893 (see lvts_suspend).
++	 */
++	if (!try_module_get(THIS_MODULE))
++		dev_warn(dev, "could not pin the module: unloading would break LVTS until reboot\n");
++
+ 	return 0;
+ }
+ 
+@@ -1890,13 +2477,31 @@ static void lvts_remove(struct platform_device *pdev)
+ 
  	lvts_td = platform_get_drvdata(pdev);
  
- 	if (lvts_td->rgu) {
+-	if (lvts_td->rgu) {
 -		cancel_delayed_work_sync(&lvts_td->hwp_work);
 -		lvts_hwp_disarm(lvts_td);
++	if (lvts_td->hwp_temp) {
 +		disable_irq(lvts_td->irq);
 +		lvts_hwp_stop(lvts_td);
 +		spin_lock(&lvts_hwp_lock);
@@ -1074,63 +1602,100 @@ index dac3cd7311b44bc50765f7a8faa056d78c724845..d3eb96e35f8a9a3275125e3bea9d38c3
 +			WRITE_ONCE(lvts_td->lvts_ctrl[i].hwp_temp, 0);
  	}
  
- 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
-@@ -1951,6 +2326,10 @@ static int lvts_suspend(struct device *dev)
+-	for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
+-		lvts_ctrl_set_enable(&lvts_td->lvts_ctrl[i], false);
++	/* Stop sensing and wait for idle before cutting the clock, so the
++	 * converters are not left mid-transfer (which would stick them until
++	 * reboot). */
++	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		struct lvts_ctrl *c = &lvts_td->lvts_ctrl[i];
++
++		if (c->lvts_data->check_samples) {
++			mt6893_stop(c->base);
++			mt6893_stopped(c->base);
++		} else {
++			lvts_ctrl_monitor_enable(&pdev->dev, c, false);
++		}
++		lvts_ctrl_set_enable(c, false);
++	}
+ }
+ 
+ static const struct lvts_ctrl_data mt7987_lvts_ap_data_ctrl[] = {
+@@ -1951,6 +2556,19 @@ static int lvts_suspend(struct device *dev)
  
  	lvts_td = dev_get_drvdata(dev);
  
++	/*
++	 * Second barrier (the PM notifier already refused at PM_SUSPEND_PREPARE):
++	 * resume does not re-run the device setup, so a converter that drops its
++	 * manual calibration while the clock is gated would read about 239 C and
++	 * could restart the phone. Refuse until resume re-runs the full sequence.
++	 */
++	if (lvts_td->lvts_ctrl[0].lvts_data->check_samples)
++		return -EBUSY;
++
 +	/* noirq phase: the interrupt thread is done and cannot start another check */
-+	if (lvts_td->rgu)
++	if (lvts_td->hwp_temp)
 +		lvts_hwp_stop(lvts_td);
 +
  	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
  		lvts_ctrl_monitor_enable(dev, &lvts_td->lvts_ctrl[i], false);
  		usleep_range(100, 200);
-@@ -1979,6 +2358,9 @@ static int lvts_resume(struct device *dev)
+@@ -1974,11 +2592,17 @@ static int lvts_resume(struct device *dev)
+ 		return ret;
+ 
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		/* never re-enable sensing on a controller whose setup failed */
++		if (lvts_td->lvts_ctrl[i].setup_failed)
++			continue;
+ 		lvts_ctrl_set_enable(&lvts_td->lvts_ctrl[i], true);
+ 		usleep_range(100, 200);
  		lvts_ctrl_monitor_enable(dev, &lvts_td->lvts_ctrl[i], true);
  	}
  
-+	if (lvts_td->rgu)
++	if (lvts_td->hwp_temp)
 +		lvts_hwp_resume(lvts_td);
 +
  	return 0;
  }
  
-@@ -2621,7 +3003,13 @@ static const struct lvts_data mt6893_lvts_mcu_data = {
+@@ -2621,11 +3245,17 @@ static const struct lvts_data mt6893_lvts_mcu_data = {
  	.def_calibration = 35000,
  	.num_cal_offsets = LVTS_NUM_CAL_OFFSETS_MT7988,
  	.ops = &lvts_platform_ops_mt7988,
 -	.drop_echo = true,
 +	.check_samples = true,
-+	/* vendor: 4 samples, drop min and max; 12 * 256 / 26 MHz = 118 us per interval */
-+	.hw_filter = 0x2,
-+	.period_unit = 12,
-+	.group_interval = 1,
-+	.filter_interval = 1,
-+	.sensor_interval = 1,
++	/* mt6893_setup() writes the registers directly: single sample, no
++	 * four-sample filter, so an echo can never be mixed into a plausible
++	 * vote. MONCTL1/MONCTL2 keep the vendor periodic timing (period unit 12,
++	 * group/filter/sensor interval 1). These fields are unused for MT6893.
++	 */
  };
  
  static const struct lvts_data mt6893_lvts_ap_data = {
-@@ -2637,7 +3025,13 @@ static const struct lvts_data mt6893_lvts_ap_data = {
+ 	.lvts_ctrl	= mt6893_lvts_ap_data_ctrl,
++	.first_tc	= 3,
+ 	.conn_cmd	= default_conn_cmds,
+ 	.init_cmd	= default_init_cmds,
+ 	.num_lvts_ctrl	= ARRAY_SIZE(mt6893_lvts_ap_data_ctrl),
+@@ -2637,7 +3267,8 @@ static const struct lvts_data mt6893_lvts_ap_data = {
  	.def_calibration = 35000,
  	.num_cal_offsets = LVTS_NUM_CAL_OFFSETS_MT7988,
  	.ops = &lvts_platform_ops_mt7988,
 -	.drop_echo = true,
 +	.check_samples = true,
-+	/* vendor: 4 samples, drop min and max; 12 * 256 / 26 MHz = 118 us per interval */
-+	.hw_filter = 0x2,
-+	.period_unit = 12,
-+	.group_interval = 1,
-+	.filter_interval = 1,
-+	.sensor_interval = 1,
++	/* same as mt6893_lvts_mcu_data: mt6893_setup() writes the registers directly */
  };
  
  static const struct lvts_data mt8195_lvts_mcu_data = {
-@@ -2722,6 +3116,7 @@ static struct platform_driver lvts_driver = {
+@@ -2722,7 +3353,10 @@ static struct platform_driver lvts_driver = {
  	.driver = {
  		.name = "mtk-lvts-thermal",
  		.of_match_table = lvts_of_match,
 +		.dev_groups = lvts_groups,
  		.pm = &lvts_pm_ops,
++		/* unloading breaks the converters until reboot; do not offer bind/unbind */
++		.suppress_bind_attrs = true,
  	},
  };
+ module_platform_driver(lvts_driver);
