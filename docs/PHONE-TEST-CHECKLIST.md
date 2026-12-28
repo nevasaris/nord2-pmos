@@ -165,7 +165,7 @@ sh clock.sh apply           # instead of: sh clock.sh time
 | Packets read four ways | Not reached | 4 of 4 agree |
 | Two taps | Not reached | 2 presses, 2 releases, in range |
 
-**Cause confirmed for this start.** Not tested: more starts, a recorded drag, corners, two fingers, the lower part. Details and limits: TOUCHSCREEN.md section 10, "Supervised R7 result".
+**Cause confirmed for this start.** Not tested: more starts, a recorded drag, corners, two fingers, the lower part. Details and limits: docs/TOUCHSCREEN.md section 10, "Supervised R7 result".
 
 ### Read the real bus speed
 
@@ -262,7 +262,7 @@ install -m 644 /boot/boot.img /tmp/nord2-example-24.img
 # on the PC, in $S
 scp "$PHONE:/tmp/nord2-example-24.img" r8-boot.img
 ssh "$PHONE" sha256sum /tmp/nord2-example-24.img; sha256sum r8-boot.img
-python3 ./verify-recovery-image.py r8-boot.img
+python3 verify-recovery-image.py r8-boot.img
 ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
 ids r8-boot.img > new.ids; ids ~/nord2-work/denniz-r6-flash-7TCIUvfL/boot.img > old.ids
 test -s new.ids && cmp new.ids old.ids && echo SAME
@@ -407,7 +407,7 @@ No restart between 7a and 7c. The commands are those of 6b with new names.
 # on the PC, in $S
 scp "$PHONE:/tmp/nord2-example-26.img" r9-boot.img
 ssh "$PHONE" sha256sum /tmp/nord2-example-26.img; sha256sum r9-boot.img
-python3 ./verify-recovery-image.py r9-boot.img
+python3 verify-recovery-image.py r9-boot.img
 ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
 ids r9-boot.img > new.ids; ids r8-boot.img > old.ids
 test -s new.ids && cmp new.ids old.ids && echo SAME
@@ -582,7 +582,7 @@ No restart between 8a and 8c. The commands are those of 7b with new names.
 # on the PC, in $S
 scp "$PHONE:/tmp/nord2-example-7.img" r10-boot.img
 ssh "$PHONE" sha256sum /tmp/nord2-example-7.img; sha256sum r10-boot.img
-python3 ./verify-recovery-image.py r10-boot.img
+python3 verify-recovery-image.py r10-boot.img
 ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
 ids r10-boot.img > new.ids; ids r9-boot.img > old.ids
 test -s new.ids && cmp new.ids old.ids && echo SAME
@@ -768,7 +768,7 @@ No restart between 9a and 9c.
 # on the PC, in $S
 scp "$PHONE:/tmp/nord2-example-9.img" r11-boot.img
 ssh "$PHONE" sha256sum /tmp/nord2-example-9.img; sha256sum r11-boot.img
-python3 ./verify-recovery-image.py r11-boot.img
+python3 verify-recovery-image.py r11-boot.img
 ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
 ids r11-boot.img > new.ids; ids r10-boot.img > old.ids
 test -s new.ids && cmp new.ids old.ids && echo SAME
@@ -905,14 +905,35 @@ After the session, leave the phone below the limits with `mp2650-charge/cur_stat
 
 **Not proven (R11):** nothing in R11 has run on the phone or its thermal/charging hardware; QEMU uses a plain Linux kernel with no modules and proves only package upgrade/rollback. The automatic policy is unexercised: thermal binding, battery zone creation, step-wise trip/hysteresis, cooling state transitions, fail-safe `45 C`, 5 s retry, and the `-EBUSY` manual `auto` refusal are untested. The 40 °C battery trip may be hard to reach safely and can remain unproven if only the SoC trip is reached. Charging below 16 °C is not inhibited; there is no capacity ceiling; charger identity/termination and the 12 h timer remain open; `bq28z610-0` if enumerated differently makes the battery zone fail-safe to `45 C` (inhibits charging); a dead charger bus cannot be switched off; thermal registration is best effort; battery polling adds a gauge read every 5 s (2 s while hot). R9/R10 display, cooling and charge controls are verified only in the built image/DTB and QEMU; the R10 rollback flash has not been run on the phone.
 
+## 10. R11 Phosh at boot: enabled and tested on 2026-12-28
+
+**OWNER OK** to enable Phosh at boot and test it with one reboot. Done on the phone; nothing was flashed. **Owner answer to the unlock-screen/touch question was not received** (the coordinator stopped before answering). No display settings were changed.
+
+| Step | Result |
+| --- | --- |
+| How Phosh starts | `denniz-ui.service` runs `denniz-ui-prepare` (usable rows, panel rate) then `denniz-ui-session`, which execs `/usr/bin/phoc -S -C phoc.ini -E "gnome-session --session=phosh"` on `/dev/dri/card0` |
+| At-boot enable | `sudo denniz-ui enable`: `denniz-ui.service` enabled in `multi-user.target.wants` (previously disabled). Renderer `software`, touch autostart on, `mobile.conf` `MAX_SOC=60` / `MAX_BATTERY=42`; idle settings unchanged: `idle-delay=120`, sleep-inactive ac/battery `nothing`, power-button `nothing`, ambient off, on-screen keyboard on, animations off |
+| Pre-reboot | shell inactive / enabled, renderer software, touch on, 7 controllers armed, SoC max 39.9–40.5 °C, battery 31.5 °C, `charge_behaviour` `[auto] inhibit-charge` |
+| Reboot | Documented restart: `sync; systemctl reboot --force --reboot-argument=bootloader`, then `fastboot reboot recovery` (one device, `oplus6893`, `is-userspace: no`). SSH back after 18 s |
+| After boot | kernel `7.3.3-oneplus-denniz` `#1 SMP PREEMPT Mon Dec 28 18:52:57 UTC 2026`; packages `7.3.3-r12` / `0.1-r3`; shell active, at boot enabled, renderer software (`WLR_RENDERER=pixman`, `GSK_RENDERER=cairo`, `LIBGL_ALWAYS_SOFTWARE=1`); phoc on card0 DSI-1; panel overlay `oneplus,denniz.json` mapped; kernel `denniz-lkfb: right half FIFO levels copied from the left half` |
+| Touch | driver state on: `edt_ft5x06` loaded at boot by autostart, `chip_id` `54 52`, driver bound, six good `54 52` reads in the boot log; 7 controllers armed |
+| Thermal and charge | 18 zones including `battery-thermal` trip 40 °C / hyst 3 °C; cooling devices `mp2650-charge` max 1 cur 0 and `idle-cpu0..7` max 100 cur 0; `charge_behaviour` `[auto] inhibit-charge`, `cur_state=0`, gauge `Charging` (`+25` to `+63 mA`); temperatures after boot: peak 44.2 °C SoC at startup, then 39.9–42.4 °C SoC, battery 31.4–31.5 °C |
+| Screenshot | Captured with `org.gnome.Shell.Screenshot` over the user bus: 1080×1680 PNG showing the Phosh unlock screen (clock 11:46, date, Wi-Fi/Bluetooth/battery icons, "Slide up to unlock"). Three screenshots 2 s apart had the same SHA-256 `LOCAL-ARTIFACT-DIGEST…`; no white lines or flicker visible. Deleted from the phone and PC |
+| Owner answer | Not received (question sent; coordinator stopped without answering). Unlock screen and touch response are verified only by screenshot and driver state, not by the owner |
+| Final state | Phosh active and enabled at boot, renderer software, touch on, `charge_behaviour` `[auto] inhibit-charge` with `cur_state=0`, SoC max 39.9 °C (`cpu-l3-thermal`), battery 31.5 °C, USB/SSH up |
+
+### Why `phoc` needed SIGKILL at the timed stop
+
+`denniz-ui.service` sets `TimeoutStopSec=3`, and `phoc` handles the first SIGTERM by ending the session (`Ending session via SIGTERM`; `Received 2nd SIGTERM, quitting.`). In the earlier session logs (17:16:52–55 and 17:22:38–42) the user session took about 3 s to stop Phosh, exceeding the timeout, so systemd killed `phoc` with SIGKILL and the unit ended `failed` with result `timeout`. This does not block normal shutdown or reboot: systemd kills the shell after 3 s and continues; SSH, console and the rest of the system are unaffected. Not changed here; a longer `TimeoutStopSec` would trade against the guard's need to stop the shell quickly on heat.
+
 ## Known gaps
 
 - **The login name is not in the repo.**
-- **The bus speed on R8 cannot be measured with the present bundle.** `try.sh` accepts only `7.3.3-r7`, and the timing module refuses unless the device tree says `clock-div = 5`. TOUCHSCREEN.md asks for a new timing check on R8, so a changed module is needed.
+- **The bus speed on R8 cannot be measured with the present bundle.** `try.sh` accepts only `7.3.3-r7`, and the timing module refuses unless the device tree says `clock-div = 5`. docs/TOUCHSCREEN.md asks for a new timing check on R8, so a changed module is needed.
 - **No rollback has run on the phone:** the package rollbacks passed in QEMU only, and `recovery` was not flashed back.
 - **Not tested on R8:** Phosh on the GPU, and sessions longer than about 3 minutes.
 - **No way back to stock Android is verified, and there is no backup of the present `userdata`.**
 
 ## Last resort: the phone does not start any more
 
-**OWNER OK. Flashing `userdata` erases everything on the phone.** Try the rollback of 7d first, or of 6c before R9. After that, the choices are the R6 pair in `~/nord2-work/denniz-r6-flash-7TCIUvfL` (its `SHA256SUMS` lists both files) or the r3 pair in `build-host.example.invalid:~/nord2-work/rollback-r3-on-phone`. Follow [FIRST-BOOT.md](FIRST-BOOT.md) sections 2 and 3 with the chosen pair and its own checksums, not the hashes printed there. The r3 pair also needs the r5 thermal module (R6-MOBILE.md section 4).
+**OWNER OK. Flashing `userdata` erases everything on the phone.** Try the rollback of 7d first, or of 6c before R9. After that, the choices are the R6 pair in `~/nord2-work/denniz-r6-flash-7TCIUvfL` (its `SHA256SUMS` lists both files) or the r3 pair in `build-host.example.invalid:~/nord2-work/rollback-r3-on-phone`. Follow [FIRST-BOOT.md](FIRST-BOOT.md) sections 2 and 3 with the chosen pair and its own checksums, not the hashes printed there. The r3 pair also needs the r5 thermal module (docs/R6-MOBILE.md section 4).
