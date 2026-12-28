@@ -1,0 +1,293 @@
+diff --git a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+index 70feb15..273ab14 100644
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3582,7 +3582,15 @@
+ };
+ 
+ &i2c11 {
++	#address-cells = <1>;
++	#size-cells = <0>;
+ 	clocks = <&imp_iic_wrap_c 2>;
++
++	/* MP2650-family charger: limiting-only control, probe never writes */
++	charger@5c {
++		compatible = "mps,mp2650";
++		reg = <0x5c>;
++	};
+ };
+ 
+ &i2c12 {
+diff --git a/arch/arm64/configs/denniz_defconfig b/arch/arm64/configs/denniz_defconfig
+index 0bbefee..321dabb 100644
+--- a/arch/arm64/configs/denniz_defconfig
++++ b/arch/arm64/configs/denniz_defconfig
+@@ -714,6 +714,7 @@ CONFIG_BATTERY_SBS=m
+ CONFIG_BATTERY_BQ27XXX=y
+ CONFIG_BATTERY_MAX17042=m
+ CONFIG_CHARGER_MT6360=y
++CONFIG_CHARGER_MP2650=y
+ CONFIG_CHARGER_BQ25890=m
+ CONFIG_CHARGER_BQ25980=m
+ CONFIG_CHARGER_RK817=m
+diff --git a/drivers/power/supply/Kconfig b/drivers/power/supply/Kconfig
+index 9c90bac..70f4d4e 100644
+--- a/drivers/power/supply/Kconfig
++++ b/drivers/power/supply/Kconfig
+@@ -705,6 +705,16 @@ config CHARGER_MP2629
+ 	  Battery charger. This driver provides Battery charger power management
+ 	  functions on the systems.
+ 
++config CHARGER_MP2650
++	tristate "Monolithic Power Systems MP2650-family limiting charge control"
++	depends on I2C
++	help
++	  Say Y here to enable limiting-only control of the MPS MP2650-family
++	  battery charger used on the OnePlus Nord 2 (Denniz). It exposes
++	  charge_behaviour so Linux can stop charging; it never raises charge
++	  limits, enables fast charge, or changes NTC or protection settings.
++	  Probe performs no writes; the boot state is unchanged.
++
+ config CHARGER_MT6360
+ 	tristate "Mediatek MT6360 Charger Driver"
+ 	depends on MFD_MT6360
+diff --git a/drivers/power/supply/Makefile b/drivers/power/supply/Makefile
+index c9f3934..5f0099c 100644
+--- a/drivers/power/supply/Makefile
++++ b/drivers/power/supply/Makefile
+@@ -92,6 +92,7 @@ obj-$(CONFIG_CHARGER_MAX8971)	+= max8971_charger.o
+ obj-$(CONFIG_CHARGER_MAX8997)	+= max8997_charger.o
+ obj-$(CONFIG_CHARGER_MAX8998)	+= max8998_charger.o
+ obj-$(CONFIG_CHARGER_MP2629)	+= mp2629_charger.o
++obj-$(CONFIG_CHARGER_MP2650)	+= mp2650_charger.o
+ obj-$(CONFIG_CHARGER_MT6360)	+= mt6360_charger.o
+ obj-$(CONFIG_CHARGER_MT6370)	+= mt6370-charger.o
+ obj-$(CONFIG_CHARGER_QCOM_SMBB)	+= qcom_smbb.o
+diff --git a/drivers/power/supply/mp2650_charger.c b/drivers/power/supply/mp2650_charger.c
+new file mode 100644
+index 0000000..772cc1a
+--- /dev/null
++++ b/drivers/power/supply/mp2650_charger.c
+@@ -0,0 +1,222 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Limiting-only charge control for the MPS MP2650-family charger.
++ *
++ * The OnePlus Nord 2 (Denniz) charges through an MP2650-family chip that no
++ * in-tree driver binds. This driver exposes only the mainline
++ * POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR control: it can stop charging
++ * (INHIBIT_CHARGE) and undo that (AUTO). It never raises a current or voltage
++ * limit, never enables fast charge, and never changes NTC or protection
++ * settings. Probe only reads; the boot state is left as found.
++ *
++ * Register definitions come from the vendor header as decoded in
++ * PHASE-3D-COOLING-CHARGING.md. The chip has not been identified exactly
++ * (register 0x15 reads 0x1D), so assume only these bits are known.
++ */
++
++#include <linux/bits.h>
++#include <linux/device.h>
++#include <linux/err.h>
++#include <linux/i2c.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/of.h>
++#include <linux/power_supply.h>
++#include <linux/property.h>
++
++#define MP2650_REG_CHG_CTRL	0x08
++#define MP2650_CHG_EN		BIT(4)
++/* Write-1-to-clear control bits: never write them as 1 from this driver. */
++#define MP2650_CTRL_W1C		(BIT(7) | BIT(6))
++
++struct mp2650_charger {
++	struct i2c_client *client;
++	struct power_supply *psy;
++	struct mutex lock;	/* serialises the read-modify-write of 0x08 */
++};
++
++/*
++ * Desired value of 0x08: keep every other bit, clear the write-1-to-clear
++ * bits, and set or clear only CHG_EN (bit 4).
++ */
++static u8 mp2650_ctrl_value(u8 before, bool enable)
++{
++	u8 value = before & ~(MP2650_CHG_EN | MP2650_CTRL_W1C);
++
++	if (enable)
++		value |= MP2650_CHG_EN;
++	return value;
++}
++
++static int mp2650_read_ctrl(struct mp2650_charger *chg, u8 *value)
++{
++	int ret;
++
++	ret = i2c_smbus_read_byte_data(chg->client, MP2650_REG_CHG_CTRL);
++	if (ret < 0) {
++		dev_err(&chg->client->dev,
++			"read reg 0x%02x failed: %d\n",
++			MP2650_REG_CHG_CTRL, ret);
++		return ret;
++	}
++	*value = ret;
++	return 0;
++}
++
++static int mp2650_set_chg_en(struct mp2650_charger *chg, bool enable)
++{
++	u8 before, target, after;
++	int ret;
++
++	ret = mp2650_read_ctrl(chg, &before);
++	if (ret)
++		return ret;
++
++	target = mp2650_ctrl_value(before, enable);
++	if (target == before)
++		return 0;
++
++	ret = i2c_smbus_write_byte_data(chg->client, MP2650_REG_CHG_CTRL,
++					target);
++	if (ret < 0) {
++		dev_err(&chg->client->dev,
++			"write reg 0x%02x = 0x%02x failed: %d\n",
++			MP2650_REG_CHG_CTRL, target, ret);
++		return ret;
++	}
++
++	ret = mp2650_read_ctrl(chg, &after);
++	if (ret)
++		return ret;
++
++	if (after != target) {
++		dev_err(&chg->client->dev,
++			"reg 0x%02x read-back 0x%02x, expected 0x%02x\n",
++			MP2650_REG_CHG_CTRL, after, target);
++		return -EIO;
++	}
++	return 0;
++}
++
++static int mp2650_get_property(struct power_supply *psy,
++			       enum power_supply_property psp,
++			       union power_supply_propval *val)
++{
++	struct mp2650_charger *chg = power_supply_get_drvdata(psy);
++	u8 ctrl;
++	int ret;
++
++	if (psp != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
++		return -EINVAL;
++
++	ret = mp2650_read_ctrl(chg, &ctrl);
++	if (ret)
++		return ret;
++
++	val->intval = (ctrl & MP2650_CHG_EN) ?
++		      POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++		      POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++	return 0;
++}
++
++static int mp2650_set_property(struct power_supply *psy,
++			       enum power_supply_property psp,
++			       const union power_supply_propval *val)
++{
++	struct mp2650_charger *chg = power_supply_get_drvdata(psy);
++	int ret;
++
++	if (psp != POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR)
++		return -EINVAL;
++
++	switch (val->intval) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		break;
++	default:
++		/* Never force discharge, wake charging, or take any other mode. */
++		return -EINVAL;
++	}
++
++	mutex_lock(&chg->lock);
++	ret = mp2650_set_chg_en(chg,
++				val->intval == POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO);
++	mutex_unlock(&chg->lock);
++	return ret;
++}
++
++static int mp2650_property_is_writeable(struct power_supply *psy,
++					enum power_supply_property psp)
++{
++	return psp == POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR;
++}
++
++static const enum power_supply_property mp2650_props[] = {
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
++};
++
++static const struct power_supply_desc mp2650_desc = {
++	.name			= "mp2650-charger",
++	.type			= POWER_SUPPLY_TYPE_BATTERY,
++	.charge_behaviours	= BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++				  BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
++	.properties		= mp2650_props,
++	.num_properties		= ARRAY_SIZE(mp2650_props),
++	.get_property		= mp2650_get_property,
++	.set_property		= mp2650_set_property,
++	.property_is_writeable	= mp2650_property_is_writeable,
++};
++
++static int mp2650_probe(struct i2c_client *client)
++{
++	struct device *dev = &client->dev;
++	struct power_supply_config cfg = {};
++	struct mp2650_charger *chg;
++	u8 ctrl;
++	int ret;
++
++	chg = devm_kzalloc(dev, sizeof(*chg), GFP_KERNEL);
++	if (!chg)
++		return -ENOMEM;
++
++	chg->client = client;
++	mutex_init(&chg->lock);
++	i2c_set_clientdata(client, chg);
++
++	/* Read only: report the state left by the bootloader, change nothing. */
++	ret = mp2650_read_ctrl(chg, &ctrl);
++	if (ret)
++		return dev_err_probe(dev, ret,
++				     "charger control register unreadable\n");
++
++	dev_info(dev, "reg 0x%02x=0x%02x charging=%s\n",
++		 MP2650_REG_CHG_CTRL, ctrl,
++		 (ctrl & MP2650_CHG_EN) ? "enabled" : "disabled");
++
++	cfg.drv_data = chg;
++	cfg.fwnode = dev_fwnode(dev);
++	chg->psy = devm_power_supply_register(dev, &mp2650_desc, &cfg);
++	if (IS_ERR(chg->psy))
++		return dev_err_probe(dev, PTR_ERR(chg->psy),
++				     "failed to register power supply\n");
++	return 0;
++}
++
++static const struct of_device_id mp2650_of_match[] = {
++	{ .compatible = "mps,mp2650" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, mp2650_of_match);
++
++static struct i2c_driver mp2650_driver = {
++	.driver = {
++		.name = "mp2650-charger",
++		.of_match_table = mp2650_of_match,
++	},
++	.probe = mp2650_probe,
++};
++module_i2c_driver(mp2650_driver);
++
++MODULE_DESCRIPTION("Limiting-only charge control for the MPS MP2650-family charger");
++MODULE_LICENSE("GPL");

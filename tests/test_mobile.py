@@ -161,7 +161,7 @@ class RecipeTests(unittest.TestCase):
         self.assertEqual(patches, ["denniz.patch", "denniz-volume-keys.patch", "denniz-lvts-confirm.patch",
                                    "denniz-touch.patch", "denniz-usable-area.patch", "denniz-ft3518-packets.patch",
                                    "denniz-ft3518-identify.patch", "denniz-display-fifo.patch",
-                                   "denniz-display-connector.patch"])
+                                   "denniz-display-connector.patch", "denniz-charge-limit.patch"])
 
     def test_touch_driver_is_blocked_by_default(self):
         text = (TESTING / "device-oneplus-denniz/modprobe.conf").read_text()
