@@ -1,0 +1,4 @@
+# Kernel patch files carry unified-diff context lines whose leading space and
+# tab indentation look like "space before tab" to the whitespace checker. The
+# real code is checked in the files the patches are made from.
+*.patch -whitespace

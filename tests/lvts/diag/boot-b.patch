@@ -1,0 +1,597 @@
+diff -urN a/drivers/thermal/mediatek/lvts_boot_a.h b/drivers/thermal/mediatek/lvts_boot_a.h
+--- a/drivers/thermal/mediatek/lvts_boot_a.h	2026-12-27 17:27:52.689613732 +0200
++++ b/drivers/thermal/mediatek/lvts_boot_a.h	2026-12-27 17:28:49.990824850 +0200
+@@ -1,16 +1,11 @@
+ /* SPDX-License-Identifier: GPL-2.0-only */
+ /*
+- * EXPERIMENT, not for packaging: "Boot A", see PHASE-3B-SENSORS.md section 6.
+- *
+- * Measures how often each MT6893 LVTS controller returns its calibration word, with the r3
+- * driver around it unchanged. Included by lvts_thermal.c. Everything here only reads LVTS and
+- * TOPRGU registers: no register write, no converter transaction, no restart.
++ * Boot B: reuse Boot A sampler with a distinct sysfs path, magic and AP1 trace.
+  *
+  * Sampling starts once arming has ended in both domains (or after LVTS_BA_WAIT_MS), reads every
+  * measurement register once per tick and stops by itself after LVTS_BA_RUN_MS.
+  *
+- * /sys/kernel/lvts_boot_a/state  text, progress
+- * /sys/kernel/lvts_boot_a/data   struct lvts_ba_data, decoded by tests/lvts/diag/parse_boot_a.py
++ * /sys/kernel/lvts_boot_b/{state,data}, decoded by tests/lvts/diag/parse_boot_b.py
+  */
+ #include <linux/kobject.h>
+ #include <linux/ktime.h>
+@@ -18,7 +13,7 @@
+ #include <linux/sysfs.h>
+ #include <linux/vmalloc.h>
+ 
+-#define LVTS_BA_MAGIC		0x4142564c	/* "LVBA" */
++#define LVTS_BA_MAGIC		0x4242564c	/* "LVBB" */
+ #define LVTS_BA_VERSION		1
+ #define LVTS_BA_CTRLS		7	/* 0-2: MCU domain, 3-6: AP domain */
+ #define LVTS_BA_TRUSTED		1	/* MCU ctrl1, no junk seen so far */
+@@ -64,6 +59,11 @@
+ 	__le32 pad;
+ };
+ 
++struct bb_trace {
++	__le32 step, command, id, ref;
++	__le32 original[2], measured[2], fallback[2], chosen[2], edata[2], back[2];
++};
++
+ struct lvts_ba_data {
+ 	__le32 magic, version, header_size, record_size;
+ 	__le32 snapshots, ctrls, nregs, period_ms;
+@@ -78,6 +78,7 @@
+ 	__le32 armed;						/* bit 0: MCU, bit 1: AP */
+ 	__le16 regs[ARRAY_SIZE(lvts_ba_regs)];
+ 	struct lvts_ba_snapshot snapshot[LVTS_BA_SNAPSHOTS][LVTS_BA_CTRLS];
++	struct bb_trace gpu;
+ 	struct lvts_ba_record record[LVTS_BA_TICKS];
+ };
+ 
+@@ -103,11 +104,11 @@
+ 	return state == LVTS_BA_WAITING || state == LVTS_BA_SAMPLING;
+ }
+ 
+-/* Suspend would switch the LVTS clock off in the middle of the measurement */
++/* Sampling ends; AP1 isolation does not. Hold the veto until reboot. */
+ static int lvts_ba_pm(struct notifier_block *nb, unsigned long event, void *data)
+ {
+-	if ((event == PM_SUSPEND_PREPARE || event == PM_HIBERNATION_PREPARE) && lvts_ba_busy()) {
+-		pr_info("lvts boot-a: measuring, suspend refused\n");
++	if (event == PM_SUSPEND_PREPARE || event == PM_HIBERNATION_PREPARE) {
++		pr_info("lvts boot-b: suspend refused until reboot\n");
+ 		return notifier_from_errno(-EBUSY);
+ 	}
+ 	return NOTIFY_DONE;
+@@ -115,13 +116,70 @@
+ 
+ static struct notifier_block lvts_ba_pm_nb = { .notifier_call = lvts_ba_pm };
+ 
++/* Only inspect completed records. The monitor must not steal more MSR reads. */
++static u32 bb_frozen(u32 count)
++{
++	u32 mask = 0;
++	int c, j, n;
++
++	if (count < 100 || count > LVTS_BA_TICKS)
++		return 0;
++	for (c = 0; c < LVTS_BA_CTRLS; c++) {
++		for (j = 0; j < (c == 2 ? 4 : c == 6 ? 3 : 2); j++) {
++			u32 first = 0;
++
++			for (n = 1; n <= 100; n++) {
++				u32 v = le32_to_cpu(lvts_ba->record[count - n].msr[c][j]);
++
++				if ((v >> 16) != 1)
++					continue;
++				if (first && v != first)
++					break;
++				first = v;
++			}
++			if (n > 100)
++				mask |= BIT(4 * c + j);
++		}
++	}
++	return mask;
++}
++
++static u32 bb_armed_start(void)
++{
++	u32 mask = 0;
++	int c;
++
++	for (c = 0; c < LVTS_BA_CTRLS; c++) {
++		const struct lvts_ba_snapshot *s = &lvts_ba->snapshot[LVTS_BA_START][c];
++
++		/* PROTTC and MONINT in lvts_ba_regs. */
++		if (le32_to_cpu(s->value[16]) && (le32_to_cpu(s->value[17]) & LVTS_MONINT_STAGE3))
++			mask |= BIT(c);
++	}
++	return mask;
++}
++
+ static ssize_t state_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+ {
+ 	static const char * const names[] = { "idle", "waiting", "sampling", "done", "stopped" };
+ 
+-	return sysfs_emit(buf, "%s ticks=%u of %u missed=%u for=%llu s\n", names[READ_ONCE(lvts_ba_state)],
+-			  le32_to_cpu(READ_ONCE(lvts_ba->count)), LVTS_BA_RUN_MS / LVTS_BA_PERIOD_MS,
+-			  le32_to_cpu(lvts_ba->missed), (ktime_get_ns() - lvts_ba_since) / NSEC_PER_SEC);
++	const struct bb_trace *g = &lvts_ba->gpu;
++	u32 step = le32_to_cpu(READ_ONCE(g->step));
++	u32 count = le32_to_cpu(smp_load_acquire(&lvts_ba->count));
++
++	return sysfs_emit(buf, "%s ticks=%u of %u missed=%u for=%llu s ap1=%s step=%u cmd=%#x id=%#x ref=%u R=%u,%u rc=%u,%u fallback=%u,%u chosen=%u,%u edata=%u,%u back=%u,%u frozen=%x start_mask=%x\n",
++			  names[READ_ONCE(lvts_ba_state)], count,
++			  LVTS_BA_RUN_MS / LVTS_BA_PERIOD_MS, le32_to_cpu(lvts_ba->missed),
++			  (ktime_get_ns() - lvts_ba_since) / NSEC_PER_SEC,
++			  step == 13 ? "ok" : step ? "abort" : "waiting", step,
++			  le32_to_cpu(g->command), le32_to_cpu(g->id), le32_to_cpu(g->ref),
++			  le32_to_cpu(g->original[0]), le32_to_cpu(g->original[1]),
++			  le32_to_cpu(g->measured[0]), le32_to_cpu(g->measured[1]),
++			  le32_to_cpu(g->fallback[0]), le32_to_cpu(g->fallback[1]),
++			  le32_to_cpu(g->chosen[0]), le32_to_cpu(g->chosen[1]),
++			  le32_to_cpu(g->edata[0]), le32_to_cpu(g->edata[1]),
++			  le32_to_cpu(g->back[0]), le32_to_cpu(g->back[1]),
++			  bb_frozen(count), bb_armed_start());
+ }
+ 
+ static ssize_t data_read(struct file *file, struct kobject *kobj, const struct bin_attribute *attr,
+@@ -158,7 +216,7 @@
+ 	for (i = 0; i < ARRAY_SIZE(lvts_ba_regs); i++)
+ 		lvts_ba->regs[i] = cpu_to_le16(lvts_ba_regs[i]);
+ 
+-	kobj = kobject_create_and_add("lvts_boot_a", kernel_kobj);
++	kobj = kobject_create_and_add("lvts_boot_b", kernel_kobj);
+ 	if (!kobj)
+ 		goto free;
+ 	if (sysfs_create_file(kobj, &lvts_ba_state_attr.attr) ||
+@@ -174,7 +232,7 @@
+ 	vfree(lvts_ba);
+ 	lvts_ba = NULL;
+ none:
+-	pr_err("lvts boot-a: setup failed, nothing will be measured\n");
++	pr_err("lvts boot-b: sampler failed; retaining r3 setup, reboot now\n");
+ 	return false;
+ }
+ 
+@@ -191,9 +249,12 @@
+ 		struct lvts_ba_snapshot *s = &lvts_ba->snapshot[when][3 * d + i];
+ 		u32 v, read = 0;
+ 
+-		if (lvts_td->ba_rgu) {
+-			s->rgu_mode = cpu_to_le32(readl(lvts_td->ba_rgu + TOPRGU_REQ_MODE));
+-			s->rgu_irq_en = cpu_to_le32(readl(lvts_td->ba_rgu + TOPRGU_REQ_IRQ_EN));
++		if (when == LVTS_BA_BEFORE) {
++			s->rgu_mode = cpu_to_le32(lvts_td->bb_mode);
++			s->rgu_irq_en = cpu_to_le32(lvts_td->bb_irq);
++		} else {
++			s->rgu_mode = cpu_to_le32(readl(lvts_td->rgu + TOPRGU_REQ_MODE));
++			s->rgu_irq_en = cpu_to_le32(readl(lvts_td->rgu + TOPRGU_REQ_IRQ_EN));
+ 		}
+ 		for (r = 0; r < ARRAY_SIZE(lvts_ba_regs); r++) {
+ 			v = readl(lvts_td->lvts_ctrl[i].base + lvts_ba_regs[r]);
+@@ -208,22 +269,11 @@
+ }
+ 
+ /* Before the first LVTS write of this domain */
+-static void lvts_ba_before(struct device *dev, struct lvts_domain *lvts_td, const struct lvts_data *lvts_data)
++static void lvts_ba_before(struct lvts_domain *lvts_td)
+ {
+-	struct device_node *np;
+-	struct resource res;
+-
+-	if (!lvts_data->drop_echo)	/* MT6893 only */
+-		return;
+ 	mutex_lock(&lvts_ba_lock);
+-	if (lvts_ba_init()) {
+-		/* as lvts_hwp_setup() does later, but reads only */
+-		np = of_parse_phandle(dev->of_node, "mediatek,toprgu", 0);
+-		if (np && !of_address_to_resource(np, 0, &res))
+-			lvts_td->ba_rgu = devm_ioremap(dev, res.start, resource_size(&res));
+-		of_node_put(np);
++	if (lvts_ba_init())
+ 		lvts_ba_snap(lvts_td, LVTS_BA_BEFORE);
+-	}
+ 	mutex_unlock(&lvts_ba_lock);
+ }
+ 
+@@ -337,7 +387,7 @@
+ 		lvts_ba_set_state(LVTS_BA_SAMPLING);
+ 		lvts_ba_first = jiffies;
+ 		lvts_ba_tick = 0;
+-		pr_info("lvts boot-a: sampling for %d s\n", LVTS_BA_RUN_MS / 1000);
++		pr_info("lvts boot-b: sampling for %d s\n", LVTS_BA_RUN_MS / 1000);
+ 	}
+ 	if (lvts_ba_state != LVTS_BA_SAMPLING)
+ 		return;
+@@ -347,7 +397,7 @@
+ 		lvts_ba_statistics();
+ 		lvts_ba_snap_all(LVTS_BA_END);
+ 		lvts_ba_set_state(LVTS_BA_DONE);
+-		pr_info("lvts boot-a: done, %u ticks\n", count);
++		pr_info("lvts boot-b: done, %u ticks\n", count);
+ 		return;
+ 	}
+ 
+diff -urN a/drivers/thermal/mediatek/lvts_boot_b.h b/drivers/thermal/mediatek/lvts_boot_b.h
+--- a/drivers/thermal/mediatek/lvts_boot_b.h	1970-01-01 03:00:00.000000000 +0300
++++ b/drivers/thermal/mediatek/lvts_boot_b.h	2026-12-27 17:29:10.433857164 +0200
+@@ -0,0 +1,183 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/* Boot B only. See OP-R mt6893/src/mtk_lvts_tc.c:763-901, 950-953,
++ * 1054-1123, 1186-1210, 1475-1514 and 2034-2040. No domain reset.
++ */
++#include <linux/delay.h>
++
++/* The request is shared. Do not use the refcounted enable/disable path. */
++static bool bb_quiet(struct lvts_domain *td, bool save)
++{
++	void __iomem *rgu = td->rgu;
++	u32 mode, irq;
++	bool ok = false;
++
++	if (!rgu)
++		return false;
++	mutex_lock(&lvts_rgu_lock);
++	mode = readl(rgu + TOPRGU_REQ_MODE) & 0xffffff;
++	irq = readl(rgu + TOPRGU_REQ_IRQ_EN) & 0xffffff;
++	if (save) {
++		td->bb_mode = mode;
++		td->bb_irq = irq;
++	}
++	if (mode & TOPRGU_REQ_THERMAL)
++		writel((mode & ~TOPRGU_REQ_THERMAL) | TOPRGU_REQ_MODE_KEY,
++		       rgu + TOPRGU_REQ_MODE);
++	/* Never change IRQ routing to reset while the request is still enabled. */
++	if (readl(rgu + TOPRGU_REQ_MODE) & TOPRGU_REQ_THERMAL)
++		goto out;
++	if (irq & TOPRGU_REQ_THERMAL)
++		writel((irq & ~TOPRGU_REQ_THERMAL) | TOPRGU_REQ_IRQ_KEY,
++		       rgu + TOPRGU_REQ_IRQ_EN);
++	ok = !(readl(rgu + TOPRGU_REQ_IRQ_EN) & TOPRGU_REQ_THERMAL) &&
++	     !(readl(rgu + TOPRGU_REQ_MODE) & TOPRGU_REQ_THERMAL);
++out:
++	mutex_unlock(&lvts_rgu_lock);
++	return ok;
++}
++
++static bool bb_idle(void __iomem *reg, u32 mask)
++{
++	int i;
++
++	for (i = 0; i < 100; i++) {
++		if (!(readl(reg) & mask))
++			return true;
++		udelay(2);
++	}
++	return false;
++}
++
++static bool bb_command(void __iomem *b, u32 word)
++{
++	lvts_ba->gpu.command = cpu_to_le32(word);
++	writel(word, LVTS_CONFIG(b));
++	readl(LVTS_CONFIG(b)); /* flush before timing */
++	udelay(word == 0x81020000 ? 5 : 3);
++	return bb_idle(LVTS_CONFIG(b), BIT(24));
++}
++
++static bool bb_sequence(void __iomem *b, const u16 *seq, size_t n)
++{
++	while (n--)
++		if (!bb_command(b, 0x81030000 | *seq++))
++			return false;
++	return true;
++}
++
++static void bb_gpu(struct lvts_domain *td, struct lvts_ctrl *ctrl)
++{
++	static const u16 setup[] = {
++		0x0300, 0x0420, 0x0500, 0x0ac4, 0x0c7c, 0x098d,
++		0x08f5, 0x08fc, 0x08f5, 0x07a6, 0x0e00,
++	};
++	static const u16 single[] = { 0x0678, 0x07a6, 0x08f5, 0x08fc, 0x08f5 };
++	void __iomem *b = ctrl->base;
++	struct bb_trace *g;
++	u32 ref = ctrl->bb_ref, step = 1;
++	int j;
++
++	/* Keep CLKEN on for snapshots and shared IRQ status. No zones, even on failure. */
++	writel(0, LVTS_MONINT(b));
++	writel(0, LVTS_PROTTC(b));
++	writel(0, LVTS_MONCTL0(b));
++	writel(readl(LVTS_MONINTSTS(b)), LVTS_MONINTSTS(b));
++	g = &lvts_ba->gpu;
++	g->ref = cpu_to_le32(ref);
++	for (j = 0; j < 2; j++)
++		g->original[j] = cpu_to_le32(ctrl->calibration[j]);
++	if (!bb_quiet(td, false) || readl(LVTS_MONINT(b)) || readl(LVTS_PROTTC(b)) ||
++	    readl(LVTS_MONCTL0(b)))
++		goto abort;
++	step = 2;
++	if (!bb_idle(LVTS_MSRCTL1(b), 0x481) || !bb_idle(LVTS_CONFIG(b), BIT(24) | BIT(25)))
++		goto abort;
++	step = 3;
++	/* Diagnostic bounds around vendor defaults 35000 and 2750, not silicon specs. */
++	if (ref < 1500 || ref > 4500)
++		goto abort;
++	for (j = 0; j < 2; j++)
++		if (ctrl->calibration[j] < 25000 || ctrl->calibration[j] > 45000)
++			goto abort;
++	step = 4;
++	if (!bb_command(b, 0x8103ffff) || !bb_command(b, 0x8502fc55))
++		goto abort;
++	g->id = cpu_to_le32(readl(LVTS_ID(b)) & 0xff);
++	if (le32_to_cpu(g->id) != 0x85)
++		goto abort;
++	step = 5;
++	if (!bb_sequence(b, setup, ARRAY_SIZE(setup)))
++		goto abort;
++	for (j = 0; j < 2; j++) {
++		u32 rc, chosen;
++
++		step = 6 + j;
++		if (!bb_command(b, 0x81030d00 | j) || !bb_sequence(b, single, ARRAY_SIZE(single)))
++			goto abort;
++		udelay(10);
++		if (!bb_command(b, 0x81030302))
++			goto abort;
++		udelay(30);
++		if (!bb_idle(LVTS_CONFIG(b), BIT(25)) || !bb_command(b, 0x81020000))
++			goto abort;
++		rc = readl(b + 0xb0) & 0xffffff;
++		g->measured[j] = cpu_to_le32(rc);
++		udelay(5);
++		/* Vendor substitutes the fuse for zero. Reject gross nonzero faults. */
++		if (rc && (rc < 1500 || rc > 4500))
++			goto abort;
++		if (!rc || (u64)max(rc, ref) * 1000 / min(rc, ref) > 1061) {
++			chosen = ref;
++			g->fallback[j] = cpu_to_le32(1);
++		} else {
++			chosen = rc;
++		}
++		g->chosen[j] = cpu_to_le32(chosen);
++		g->edata[j] = cpu_to_le32((u64)chosen * ctrl->calibration[j] >> 14);
++		if (!bb_command(b, 0x810308f1))
++			goto abort;
++	}
++	step = 8;
++	if (!bb_command(b, 0x81030d10))
++		goto abort;
++	for (j = 0; j < 2; j++) {
++		void __iomem *reg = LVTS_EDATA00(b) + 4 * j;
++
++		step = 9 + j;
++		writel(le32_to_cpu(g->edata[j]), reg);
++		g->back[j] = cpu_to_le32(readl(reg));
++		if (g->back[j] != g->edata[j])
++			goto abort;
++		ctrl->calibration[j] = le32_to_cpu(g->edata[j]);
++	}
++	step = 11;
++	writel(0, LVTS_MONCTL0(b));
++	writel(0x13121110, LVTS_TSSEL(b));
++	writel(0x300, LVTS_CALSCALE(b));
++	if (!bb_command(b, 0x810306b8))
++		goto abort;
++	writel(0x10000c, LVTS_MONCTL1(b));
++	writel(0x10001, LVTS_MONCTL2(b));
++	writel(0x492, LVTS_MSRCTL0(b));
++	udelay(1);
++	step = 12;
++	if (readl(LVTS_TSSEL(b)) != 0x13121110 || readl(LVTS_CALSCALE(b)) != 0x300 ||
++	    readl(LVTS_MONCTL1(b)) != 0x10000c || readl(LVTS_MONCTL2(b)) != 0x10001 ||
++	    readl(LVTS_MSRCTL0(b)) != 0x492 || readl(LVTS_MONINT(b)) || readl(LVTS_PROTTC(b)))
++		goto abort;
++	writel(readl(LVTS_MONINTSTS(b)), LVTS_MONINTSTS(b));
++	writel(0x203, LVTS_MONCTL0(b));
++	if (readl(LVTS_MONCTL0(b)) != 0x203)
++		goto abort;
++	g->step = cpu_to_le32(13);
++	return;
++abort:
++	/* Never issue another device transaction, including a recovery command. */
++	writel(0, LVTS_MONCTL0(b));
++	writel(0, LVTS_MONINT(b));
++	writel(0, LVTS_PROTTC(b));
++	writel(readl(LVTS_MONINTSTS(b)), LVTS_MONINTSTS(b));
++	ctrl->valid_sensor_mask = 0;
++	g->step = cpu_to_le32(step);
++	pr_err("lvts boot-b: AP ctrl1 abort at step %u\n", step);
++}
+diff -urN a/drivers/thermal/mediatek/lvts_thermal.c b/drivers/thermal/mediatek/lvts_thermal.c
+--- a/drivers/thermal/mediatek/lvts_thermal.c	2026-12-27 17:27:52.689849234 +0200
++++ b/drivers/thermal/mediatek/lvts_thermal.c	2026-12-27 17:28:34.259799621 +0200
+@@ -246,6 +246,8 @@
+ 	int hwp_temp;
+ 	unsigned int hwp_spurious;
+ 	struct delayed_work hwp_rearm;
++	bool bb_gpu;
++	u32 bb_ref;
+ 	bool ba_event;		/* boot-a: a stage 3 event is being checked */
+ };
+ 
+@@ -263,7 +265,7 @@
+ 	int hwp_tries;
+ 	bool hwp_armed;
+ 	struct delayed_work hwp_work;
+-	void __iomem *ba_rgu;	/* boot-a: TOPRGU, only read */
++	u32 bb_mode, bb_irq;	/* before quiescing TOPRGU */
+ #ifdef CONFIG_DEBUG_FS
+ 	struct dentry *dom_dentry;
+ #endif
+@@ -412,6 +414,7 @@
+ }
+ 
+ #include "lvts_boot_a.h"
++#include "lvts_boot_b.h"
+ 
+ static int lvts_read_zone(struct thermal_zone_device *tz, int *temp)
+ {
+@@ -748,6 +751,11 @@
+ 	 *                  => 0x0009001F
+ 	 */
+ 	value = readl(LVTS_MONINTSTS(lvts_ctrl->base));
++	if (lvts_ctrl->bb_gpu) {
++		if (value)
++			writel(value, LVTS_MONINTSTS(lvts_ctrl->base));
++		return value ? IRQ_HANDLED : IRQ_NONE;
++	}
+ 
+ 	if (value & LVTS_MONINTSTS_STAGE3) {
+ 		WRITE_ONCE(lvts_ctrl->ba_event, true);
+@@ -1192,6 +1200,16 @@
+ 		 * (filtered or immediate)
+ 		 */
+ 		lvts_ctrl[i].mode = lvts_data->lvts_ctrl[i].mode;
++		if (lvts_data->drop_echo && lvts_data->num_lvts_ctrl == 4 && i == 1) {
++			const u8 *e = lvts_td->calib;
++
++			lvts_ctrl[i].bb_gpu = true;
++			/* RC[4]: high bytes of words 10, 11, 12, most significant first.
++			 * Reject missing golden temperature (r3 otherwise supplies defaults).
++			 */
++			if (lvts_td->calib_len >= 52 && e[3])
++				lvts_ctrl[i].bb_ref = (e[43] << 16) | (e[47] << 8) | e[51];
++		}
+ 
+ 		lvts_ctrl[i].low_thresh = INT_MIN;
+ 		lvts_ctrl[i].high_thresh = INT_MIN;
+@@ -1579,6 +1597,8 @@
+ 	return 0;
+ }
+ 
++static void lvts_hwp_prepare(struct device *dev, struct lvts_domain *lvts_td);
++
+ static int lvts_domain_init(struct device *dev, struct lvts_domain *lvts_td,
+ 					const struct lvts_data *lvts_data)
+ {
+@@ -1589,7 +1609,18 @@
+ 	if (ret)
+ 		return ret;
+ 
+-	lvts_ba_before(dev, lvts_td, lvts_data);
++	if (lvts_data->drop_echo) {
++		/* Validate the actual threshold and mapping before publishing or pinning.
++		 * A shared failure can prevent BOTH domains from binding.
++		 */
++		lvts_hwp_prepare(dev, lvts_td);
++		if (hw_reset_mode != 3 || lvts_td->hwp_temp != 117000 ||
++		    !bb_quiet(lvts_td, true)) {
++			dev_err(dev, "boot-b: preflight failed; domain unprotected, reboot now\n");
++			return -EINVAL;
++		}
++		lvts_ba_before(lvts_td);
++	}
+ 
+ 	ret = lvts_domain_reset(dev, lvts_td->reset);
+ 	if (ret) {
+@@ -1619,6 +1650,13 @@
+ 			return ret;
+ 		}
+ 
++		if (!lvts_ba)
++			lvts_ctrl->bb_gpu = false; /* no sampler: full r3 path, including zones */
++		if (lvts_ctrl->bb_gpu) {
++			bb_gpu(lvts_td, lvts_ctrl);
++			continue;
++		}
++
+ 		ret = lvts_ctrl_connect(dev, lvts_ctrl);
+ 		if (ret) {
+ 			dev_dbg(dev, "Failed to connect to LVTS controller");
+@@ -1705,6 +1743,8 @@
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+ 		void __iomem *base = lvts_td->lvts_ctrl[i].base;
+ 
++		if (lvts_td->lvts_ctrl[i].bb_gpu)
++			continue;
+ 		writel(readl(LVTS_MONINT(base)) & ~LVTS_MONINT_STAGE3, LVTS_MONINT(base));
+ 		writel(0, LVTS_PROTTC(base));
+ 	}
+@@ -1721,7 +1761,8 @@
+ 	lvts_hwp_clear(lvts_td);
+ 	if (hw_reset_mode == 3)
+ 		for (i = 0; i < lvts_td->num_lvts_ctrl; i++)
+-			cancel_delayed_work_sync(&lvts_td->lvts_ctrl[i].hwp_rearm);
++			if (!lvts_td->lvts_ctrl[i].bb_gpu)
++				cancel_delayed_work_sync(&lvts_td->lvts_ctrl[i].hwp_rearm);
+ 	lvts_hwp_clear(lvts_td);
+ 	lvts_td->hwp_armed = false;
+ }
+@@ -1734,6 +1775,8 @@
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+ 		struct lvts_ctrl *lvts_ctrl = &lvts_td->lvts_ctrl[i];
+ 
++		if (lvts_ctrl->bb_gpu)
++			continue;
+ 		lvts_for_each_valid_sensor(j, lvts_ctrl) {
+ 			struct lvts_sensor *sn = &lvts_ctrl->sensors[j];
+ 
+@@ -1776,7 +1819,11 @@
+ 
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+ 		void __iomem *base = lvts_td->lvts_ctrl[i].base;
+-		u32 v = readl(LVTS_PROTCTL(base)) & ~(GENMASK(19, 16) | GENMASK(15, 0));
++		u32 v;
++
++		if (lvts_td->lvts_ctrl[i].bb_gpu)
++			continue;
++		v = readl(LVTS_PROTCTL(base)) & ~(GENMASK(19, 16) | GENMASK(15, 0));
+ 
+ 		lvts_td->lvts_ctrl[i].hwp_temp = lvts_td->hwp_temp;
+ 		INIT_DELAYED_WORK(&lvts_td->lvts_ctrl[i].hwp_rearm, lvts_hwp_rearm_work);
+@@ -1789,6 +1836,8 @@
+ 	/* self-check with the reset still off: stage 3 must not be pending at a sane temperature */
+ 	msleep(1000);
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
++		if (lvts_td->lvts_ctrl[i].bb_gpu)
++			continue;
+ 		if (readl(LVTS_MONINTSTS(lvts_td->lvts_ctrl[i].base)) & LVTS_MONINTSTS_STAGE3) {
+ 			lvts_hwp_clear(lvts_td);
+ 			dev_err(lvts_td->dev, "stage 3 pending right after arming (raw 0x%x): thermal reset NOT armed\n",
+@@ -1806,7 +1855,7 @@
+ 		 lvts_td->hwp_temp, raw);
+ }
+ 
+-static void lvts_hwp_setup(struct device *dev, struct lvts_domain *lvts_td)
++static void lvts_hwp_prepare(struct device *dev, struct lvts_domain *lvts_td)
+ {
+ 	struct device_node *np;
+ 	struct resource res;
+@@ -1841,8 +1890,6 @@
+ 	}
+ 	lvts_td->dev = dev;
+ 	lvts_td->hwp_temp = t;
+-	INIT_DELAYED_WORK(&lvts_td->hwp_work, lvts_hwp_work);
+-	schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
+ }
+ 
+ static int lvts_probe(struct platform_device *pdev)
+@@ -1911,7 +1958,12 @@
+ 
+ 	platform_set_drvdata(pdev, lvts_td);
+ 
+-	lvts_hwp_setup(dev, lvts_td);
++	if (!lvts_data->drop_echo)
++		lvts_hwp_prepare(dev, lvts_td);
++	if (lvts_td->rgu) {
++		INIT_DELAYED_WORK(&lvts_td->hwp_work, lvts_hwp_work);
++		schedule_delayed_work(&lvts_td->hwp_work, msecs_to_jiffies(LVTS_HWP_DELAY_MS));
++	}
+ 	lvts_ba_start(lvts_td);
+ 
+ 	return 0;
+@@ -1985,6 +2037,9 @@
+ 	int i;
+ 
+ 	lvts_td = dev_get_drvdata(dev);
++	/* Backstop if PM preparation preceded registration or the sampler failed. */
++	if (lvts_td->lvts_ctrl[0].lvts_data->drop_echo)
++		return -EBUSY;
+ 
+ 	for (i = 0; i < lvts_td->num_lvts_ctrl; i++) {
+ 		lvts_ctrl_monitor_enable(dev, &lvts_td->lvts_ctrl[i], false);
