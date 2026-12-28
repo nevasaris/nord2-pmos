@@ -1,0 +1,1 @@
+obj-m := denniz_i2c0_diag.o
