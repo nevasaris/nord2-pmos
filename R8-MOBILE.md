@@ -108,7 +108,7 @@ These come from the reports alone, with no raw log: chip ID and idle interrupts 
 1. **No CPU or GPU throttling.** Only the guard stops the shell at the limits.
 2. **No charging control** from Linux.
 3. **The rollback has not been run on the phone,** only in QEMU.
-4. **Picture faults.** Status bar flicker: fix ready, not installed. White lines with the GPU: open. See the next sections.
+4. **Picture faults.** Gone on R9 with both renderers, says the owner: [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7.
 5. **Long sessions.** 5 minutes is the longest on R8.
 6. **Shell stop needs SIGKILL** and leaves the unit `failed`, with both renderers.
 7. **The bus speed on R8 was not measured.** Right IDs and clean touch fit a correct speed but do not prove it. The present timing tool accepts only R7.
@@ -137,7 +137,7 @@ Trial with the owner's OK: the 11 level registers were copied from left to right
 
 **The owner says it no longer flashes.** The values are lost at a restart. `denniz-display-fifo.patch` (kernel package r9) sets them at boot. **Installed and flashed the same day; the kernel set the values at boot** ([PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7). The driver is built into the kernel, so it needs the package and a flash of `recovery`.
 
-- **White lines and distortion with the GPU:** possibly the same cause, since GPU drawing competes for memory and a small buffer empties sooner. **Not tested.** Proof: count empty frames with the GPU before and after the change, and ask the owner whether the lines are gone.
+- **White lines and distortion with the GPU:** possibly the same cause, since GPU drawing competes for memory and a small buffer empties sooner. On R9 the owner sees none, and no frame of 6754 ran empty. There is no count with the GPU from before the change, so the cause is likely, not proven.
 - **Pushes also ignore the panel's refresh signal** (measured: random phase, panel period 16.8 ms). That can still tear moving pictures. It is not what caused the flicker.
 
 Tool, raw values and counts: `~/nord2-work/denniz-picture-session/trial` on the PC.
@@ -149,7 +149,7 @@ Tool, raw values and counts: `~/nord2-work/denniz-picture-session/trial` on the 
 - **Description:** `oneplus-denniz-panel.json`, corner radius 115 px, hole X 0-158 and rows 0-115, from the Android device tree. The digits hidden in the console test agree with it. gmobile 0.7.5 finds it by the name `oneplus,denniz` through `G_RESOURCE_OVERLAYS`.
 - **Why the file alone does nothing:** Phosh 0.59 moves icons on an internal display only, and `simpledrm` called itself "Unknown". `denniz-display-connector.patch` (kernel r9) calls it DSI, which the panel is. The output is then named `DSI-1`; `denniz-ui-session` reads the name from the kernel, so it works with both.
 - **Result in the trial screenshot:** first icon at X 166, last at X 1025.
-- The trial used a preloaded library instead of the kernel change. **Kernel r9 and `oneplus-denniz-mobile` r3 are installed, and the output is named `DSI-1`.** The shell has not run on them yet. Details: [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7.
+- The trial used a preloaded library instead of the kernel change. **Kernel r9 and `oneplus-denniz-mobile` r3 are installed, and the output is named `DSI-1`.** The owner found the icons whole. Details: [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7.
 
 ## Picture faults: diagnosis from source and logs
 

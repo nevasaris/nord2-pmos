@@ -318,7 +318,7 @@ In the third start the owner tapped once on each lower side; no taps were missed
 
 ## 7. R9: INSTALLED AND FLASHED ON 2026-12-28
 
-**7a to 7c are done. The shell has not been started on R9 and the owner has not yet judged the picture.** 7d was not run.
+**7a to 7c are done, and the owner found no picture faults with software drawing or the GPU.** 7d was not run.
 
 | Result on the phone | |
 | --- | --- |
@@ -363,8 +363,8 @@ QEMU log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r9/vm-upgrade
 
 **Not proven:**
 
-- Whether the owner sees no flicker on R9, and the icon positions with this kernel: the shell has not run on it.
-- White lines and distortion with the GPU: not known whether R9 changes them.
+- Why the white lines and distortion with the GPU are gone. The buffer levels are the likely cause, but empty frames were never counted with the GPU on R8.
+- Sessions longer than about 5 minutes.
 - The rollback has not been run on the phone.
 
 ### 7a. Install the packages
@@ -451,6 +451,20 @@ sudo denniz-touch load; sudo denniz-ui status
 3. **Only if 2 is good, with its own OK, the GPU:** `sudo denniz-ui stop; sudo denniz-ui renderer gpu; sudo denniz-ui start`. Are the white lines, distortion and flicker gone, fewer or the same? Afterwards `sudo denniz-ui stop; sudo denniz-ui renderer software`.
 
 `denniz-ui stop` needed SIGKILL on R8 and left the unit `failed`; R9 does not change that.
+
+### Result of the shell sessions, 2026-12-28
+
+| | Software drawing | GPU |
+| --- | --- | --- |
+| Length | Just under 2 min | 5 min 10 s, ended by the timer on the phone |
+| **Owner** | **No flicker, icons whole** | **No white lines, flicker or distortion** |
+| Frames counted | 1233 | 6754, partly with a video playing in Firefox |
+| Left / right half ran empty | 0 / 0 | 0 / 0 |
+| Highest sampled SoC / battery | 40.8 °C / 28.9 °C (not sampled in the first 48 s) | 45.7 °C / 30.2 °C |
+
+- GPU really used: `denniz-gpu test` passed, `phoc` ran with `gles2` on Panfrost, and the GPU job counter rose from 1321 to 7447 during the session. No Panfrost or touch error in the log.
+- `denniz-ui stop` needed SIGKILL again. Afterwards: renderer `software`, screen timeout back at 120 s, touch and SSH work, 7 controllers armed, shell off at boot.
+- Screenshots, counts and temperatures: `phosh` in the session directory on the PC.
 
 ### 7d. Back to R8
 
