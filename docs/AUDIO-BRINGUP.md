@@ -69,8 +69,10 @@ The first step is only the parts that are confidently correct from the vendor an
 mainline sources:
 
 1. Remove the borrowed chopin audio nodes from `mt6893-oneplus-denniz.dts`: the
-   `sound` card, `speaker_amp@34`, both `cs35l41` nodes, `et7480@42`, and the root
-   vendor-style `accdet` node with its `et7480-i2c-handle`.
+   `sound` card, `speaker_amp@34`, both `cs35l41` nodes, `et7480@42`, the root
+   vendor-style `accdet` node with its `et7480-i2c-handle`, and the copied
+   `camera_main_two@37` that collides with TFA9874 at 0x37 on i2c8 (i2c8 stays
+   disabled).
 2. Add the empty `audio-codec` child under `&main_pmic`, which the mainline MT6359
    codec driver requires (`mt6359.c:2868`); mic types stay at their defaults (IDLE)
    until a card and UCM set them.
@@ -92,9 +94,9 @@ enable of the chopin card would program absent/incorrect CS35L41 settings).
 3. TFA9874 speakers/earpiece: obtain the handset's own `tfa98xx.cnt` container
    (owner-approved, read-only) and port the vendor NXP driver or find upstream
    support. This is the only path to internal playback; do not guess register values.
-   Make sure the copied `camera_main_two@37` node on i2c8 is resolved before enabling
-   i2c8, because the real TFA9874 left amplifier is also at 0x37 (vendor overlay
-   `:23-31`).
+   The copied `camera_main_two@37` node on i2c8 is removed in this change, offline,
+   because the real TFA9874 left amplifier is also at 0x37 (vendor overlay `:23-31`);
+   i2c8 stays disabled and no amplifier node is added.
 4. USB-C analog headset via FSA4480 only after Type-C/analog-audio support exists.
 
 ## 5. Supervised phone test plan (read-only first)

@@ -69,11 +69,20 @@ class AudioPatchTests(unittest.TestCase):
             'compatible = "mediatek,et7480-audioswitch";',
             "et7480-i2c-handle = <0x1e2>;",
             "accdet: accdet {",
+            "camera_main_two@37 {",
+            'compatible = "mediatek,camera_main_two";',
         ):
             self.assertIn(marker, board_removed)
         board_added = added(DTS)
         for forbidden in ("cs35l41", "speaker_amp", "mt6893-mt6359", "et7480", "sound: sound"):
             self.assertNotIn(forbidden, board_added)
+
+    def test_camera_at_37_conflict_with_tfa9874_is_removed(self):
+        # The copied chopin camera_main_two@37 node collides with the real
+        # TFA9874 left amplifier at 0x37 on i2c8 (docs/AUDIO-BRINGUP.md).
+        self.assertIn("camera_main_two@37 {", removed(DTS))
+        self.assertNotIn("camera_main_two@37", added(DTS))
+        self.assertNotIn("mediatek,camera_main_two", added(DTS))
 
     def test_mainline_mt6359_codec_child_is_added_only(self):
         board_added = added(DTS)
@@ -105,6 +114,8 @@ class AudioDocTests(unittest.TestCase):
             "0x37",
             "tfa98xx.cnt",
             "oplus6893_20817_audio_extend.dtsi",
+            "camera_main_two@37",
+            "removed",
             "60 °C",
             "42 °C",
         ):

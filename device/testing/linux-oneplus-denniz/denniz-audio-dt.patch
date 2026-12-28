@@ -93,7 +93,21 @@
  		i2c_lcd_bias@11 {
  			compatible = "mediatek,i2c_lcd_bias";
  			reg = <0x11>;
-@@ -3099,16 +3027,6 @@
+@@ -3062,13 +2990,6 @@
+ 			phandle = <0x267>;
+ 		};
+ 
+-		camera_main_two@37 {
+-			compatible = "mediatek,camera_main_two";
+-			reg = <0x37>;
+-			status = "okay";
+-			phandle = <0x275>;
+-		};
+-
+ 		camera_main_two_eeprom@52 {
+ 			compatible = "mediatek,camera_main_two_eeprom";
+ 			reg = <0x52>;
+@@ -3099,16 +3020,6 @@
  };
  
  &i2c9 {
@@ -110,7 +124,7 @@
  		i2c_lcd_dvdd@50 {
  			compatible = "mediatek,i2c_lcd_dvdd";
  			reg = <0x50>;
-@@ -3458,6 +3376,12 @@
+@@ -3458,6 +3369,12 @@
  	status = "disabled";
  };
  
