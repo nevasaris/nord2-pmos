@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** Next change (R11 automatic over-temperature charge stop) is offline only; its supervised plan is in [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md).
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** R11 (automatic over-temperature charge stop) is built and QEMU-tested only; its supervised plan is step 9 and [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md).
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -695,6 +695,195 @@ cat "$G/status" "$G/current_now"
    fastboot flash recovery r9-boot.img
    fastboot reboot recovery
    ```
+
+## 9. R11: BUILT AND QEMU-TESTED, NOT YET ON THE PHONE
+
+**Nothing in R11 has run on the phone.** R11 is the kernel package `linux-oneplus-denniz-7.3.3-r12` plus a new recovery image. `oneplus-denniz-mobile` stays `0.1-r3` and is not in the upgrade bundle. R11 keeps R9 display fixes and touch `clock-div = <1>`, R10 CPU idle cooling and limiting-only MP2650 control, and adds the Phase 3F automatic over-temperature charge stop: `mp2650-charge` cooling device (`0`/`1` only clears/restores `CHG_EN` in `0x08`), `battery-thermal` zone via the `bq28z610-0` gauge (fail-safe `45 C`), and a `55 C`/`5 C` passive trip on all 17 LVTS zones mapped to `mp2650-charge`; the battery zone trips at `40 C`/`3 C`. The existing `75/95/115 C` trips, `117 C` LVTS reset and other registers are unchanged.
+
+| R11 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, commit `REWRITTEN-COMMIT`, no local changes |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r11/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; use 9b) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r11/upgrade-from-r10` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `linux-oneplus-denniz-7.3.3-r12.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback kernel `7.3.3-r11.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback `oneplus-denniz-mobile-0.1-r3.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Signing key | same as R8/R9/R10: `builder@local-example.rsa.pub`, `3a45738c…` (proved equal to R10's) |
+| Kernel `Image` inside, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| **Way back:** what `recovery` holds before 9c | the R10 phone image: `~/nord2-work/denniz-r10-session.example/r10-boot.img` on the PC, `LOCAL-ARTIFACT-DIGEST` |
+
+Checked on the PC, 2026-12-28:
+
+| Check | Result |
+| --- | --- |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | Pass. **The worker for item 17 did not run `make verify`; it was run here.** |
+| `make test` | 138 run, 130 pass, 8 skipped for missing kernel files |
+| Kernel image and device tree | `check/check.py` 63/63 pass; log `build-host.example.invalid:~/nord2-work/denniz-pipeline-r11/check/check.log`: `clock-div = 1`; R9 display connector/FIFO strings; 8 `thermal-idle` maps `0 75` and `75 100`; `charger@5c` under `i2c11` with `#cooling-cells = <2>`, `#thermal-sensor-cells = <0>`; 18 zones, `battery-thermal` 40000/3000 mapped to charger, 17 `trip-charge` 55000/5000 mapped to charger; new mp2650 symbols and fail-safe/retry/messages present; `CONFIG_THERMAL_OF=y`, `CONFIG_THERMAL_GOV_STEP_WISE=y` |
+| QEMU: R10, upgrade, R11 boot, rollback, R10 boot | Pass. Exactly one package; `/boot/boot.img` went `e559b35b…` → `537bcaad…` → `e559b35b…`. The upgraded image passes `verify-recovery-image.py`, has kernel `a39f7385…` and the same partition UUIDs as the R10 base. Touch driver module unchanged: `db23180b…` |
+
+QEMU log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r11/vm-upgrade-r10r11/upgrade-test.log`. In QEMU `denniz-touch` and `postmarketos-zram-swap` fail, because its kernel has no modules. A first build attempt failed at kconfig because the copied ccache directories had wrong ownership; the caches were fixed and the build above succeeded.
+
+### 9a. Install the packages
+
+**OWNER OK.** `[QEMU]`, phone part `[unverified]`. Stop at **60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel warning, any I2C or read-back error, unexpected reset, swelling/smell/hissing**. On heat or battery concern: do not write, unplug USB; do not rely on poweroff. Phone out of its case on a non-flammable surface, with a person present. Do step 1 first: expect `7.3.3-r11` and `0.1-r3`.
+
+```sh
+# on the PC
+export PHONE='<login>@172.16.42.1'
+S=$(mktemp -d "$HOME/denniz-r11-session.example"); cd "$S"
+rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r11/upgrade-from-r10/ r11/
+sha256sum r11/SHA256SUMS; (cd r11 && sha256sum -c SHA256SUMS)
+cp ~/nord2-work/denniz-r10-session.example/r10-boot.img . && sha256sum r10-boot.img
+chmod -R u+w r11
+tar -C r11 -cf - . | ssh "$PHONE" 'mkdir /tmp/nord2-example-8 && tar -C /tmp/nord2-example-8 -xf -'
+# on the phone, as root (sudo -s)
+test ! -e /root/nord2-example-8 && cp -r /tmp/nord2-example-8 /root/nord2-example-8
+cd /root/nord2-example-8 && sha256sum -c SHA256SUMS
+cmp builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY OK
+sha256sum /boot/boot.img
+denniz-ui stop; denniz-ui renderer software
+U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-8/upgrade linux-oneplus-denniz"
+$U -s | tail -5
+$U
+sync
+apk info -v 2>/dev/null | grep denniz
+sha256sum "$(modinfo -n edt_ft5x06)"
+install -m 644 /boot/boot.img /tmp/nord2-example-9.img
+```
+
+- **Expected:** `SHA256SUMS` `9dde44b0…`, `OK` for every file, `KEY OK`, and `/boot/boot.img` is `2040db98…` before the upgrade. The simulation lists **exactly one** package: `(1/1) Upgrading linux-oneplus-denniz (7.3.3-r11 -> 7.3.3-r12)`. Afterwards `7.3.3-r12` and `0.1-r3`; touch driver `db23180b…`.
+- **Stop when:** a hash differs, `KEY OK` is missing, any other package count, or an apk error. **Do not restart** before that is understood.
+- **Rollback:** 9g.
+
+### 9b. Check the boot image on the PC
+
+No restart between 9a and 9c.
+
+```sh
+# on the PC, in $S
+scp "$PHONE:/tmp/nord2-example-9.img" r11-boot.img
+ssh "$PHONE" sha256sum /tmp/nord2-example-9.img; sha256sum r11-boot.img
+python3 ./verify-recovery-image.py r11-boot.img
+ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
+ids r11-boot.img > new.ids; ids r10-boot.img > old.ids
+test -s new.ids && cmp new.ids old.ids && echo SAME
+unpack_bootimg --boot_img r11-boot.img --out unpacked >/dev/null
+gzip -dc unpacked/kernel | sha256sum
+```
+
+- **Expected:** equal hashes, `PASS`, `SAME`, and kernel `a39f7385…` from the table. The hash of `r11-boot.img` itself is not known beforehand; write it down.
+- **Stop when:** any of the four is missing. Do not flash; do 9g.
+
+### 9c. Flash `recovery`, then read-only checks (policy first read only)
+
+**OWNER OK, separately.** Enter fastboot and check the device with the first four commands of step 3, then:
+
+```sh
+fastboot getvar partition-size:recovery     # 8000000, with or without 0x
+fastboot flash recovery r11-boot.img
+fastboot reboot recovery
+```
+
+After SSH is back, wait a minute, then read only:
+
+```sh
+# on the phone
+uname -r; uname -v
+sudo dmesg | grep denniz-lkfb
+ls /sys/class/drm
+sudo denniz-touch load; sudo denniz-ui status
+ls /sys/class/power_supply/
+P=/sys/class/power_supply/mp2650-charger
+G=/sys/class/power_supply/bq28z610-0    # or the visible gauge name
+cat "$P/charge_behaviour" "$G/status" "$G/current_now" "$G/voltage_now" "$G/temp"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+for z in /sys/class/thermal/thermal_zone*; do
+    printf '%s %s temp=' "$z" "$(cat "$z/type")"; cat "$z/temp"
+    for t in "$z"/trip_point_*_temp; do printf '  %s=' "${t##*/}"; cat "$t"; done
+done
+for c in /sys/class/thermal/cooling_device*; do
+    printf '%s type=' "$c"; cat "$c/type"
+    printf 'max='; cat "$c/max_state"; printf 'cur='; cat "$c/cur_state"
+done
+dmesg | grep -iE 'mp2650|battery-thermal'
+```
+
+- **Expected:** `OKAY` twice; `7.3.3-oneplus-denniz` with the new build time; `denniz-lkfb: right half FIFO levels copied from the left half`; `card0-DSI-1`; touch loaded, 7 controllers armed, shell inactive; 8 `idle-cpu*` cooling devices (`max=100`, `cur=0`) and `mp2650-charge` (`max=1`, `cur=0` while cool); 18 zones (17 LVTS + `battery-thermal`); `battery-thermal` has `trip_point_0_temp=40000` (hyst 3000 if exposed); 17 LVTS zones keep old trips plus `55000` and bind their 55 °C trip to `mp2650-charge`; `charge_behaviour` reads `auto`, gauge reports Charging with positive current, `0x08` reads `0x16`; no kernel warning or bus error.
+- **Stop before any write** on a missing zone or cooling device, wrong trip/value, bus error, or temperature over 60 °C SoC / 42 °C battery.
+- **Stop when:** a fastboot error, second device, other product or size, no SSH after 3 minutes, a wrong or dark picture, fewer than 8 `idle-cpu*` devices, missing `mp2650-charge`, fewer than 7 controllers, or any warning. Then 9g.
+
+### 9d. Heat to the 55 °C SoC trip, observe inhibit
+
+**OWNER OK for a supervised heat test.** `[unverified]`. Stop at **60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel warning, any I2C/write/read-back error, unexpected reset, swelling/smell/hissing**. Keep the phone out of its case on a non-flammable surface with a person present. On any stop: **do not write, unplug USB first, do not rely on poweroff**; never use a plain `reboot`. Start below 40 °C SoC and 35 °C battery.
+
+```sh
+# on the phone, as root (sudo -s)
+P=/sys/class/power_supply/mp2650-charger
+G=/sys/class/power_supply/bq28z610-0
+CD=$(grep -l '^mp2650-charge$' /sys/class/thermal/cooling_device*/type | head -n1)
+for i in 0 1 2 3 4 5 6 7; do (while :; do :; done) & done
+# Poll about once a second, watching the hottest SoC zone and battery.
+# Stop the load at 58 C SoC or 40 C battery, whichever comes first:
+kill $(jobs -p)
+```
+
+When the hottest SoC zone approaches 55 °C, stop the load first, then read immediately:
+
+```sh
+cat "$CD/cur_state"
+cat "$P/charge_behaviour"
+cat "$G/status" "$G/current_now"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+dmesg | grep -iE 'mp2650|battery-thermal' | tail -n 20
+```
+
+- **Pass:** at the 55 °C trip `mp2650-charge/cur_state` is `1`, `charge_behaviour` reports `inhibit-charge`, `0x08` reads `0x06`, and the gauge current is zero or negative. While inhibited, `echo auto | sudo tee "$P/charge_behaviour"` must be refused as busy and charging must stay off. Record the exact temperature at inhibit, raw `0x08`, gauge status/current and `dmesg`.
+- If `cur_state` does not become `1` at 55 °C, **stop at the session limits** and record it as a failure; do not continue heating to force it. Do not heat the battery or phone externally.
+
+### 9e. Cool and observe resume
+
+Stop all load and leave the phone idle. Watch the hottest zone fall below 50 °C and remain there.
+
+```sh
+cat "$CD/cur_state"
+cat "$P/charge_behaviour"
+cat "$G/status" "$G/current_now"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+dmesg | grep -iE 'mp2650|battery-thermal' | tail -n 20
+```
+
+- **Pass:** `cur_state` returns to `0` after the releasing zone is below `50 C` (SoC) or below `37 C` (battery), `charge_behaviour` returns to `auto`, `0x08` returns to `0x16`, and the gauge returns to Charging with positive current. If it stays inhibited below the release threshold, record temperatures, registers and `dmesg`; unplug USB while inhibited (safe) rather than forcing a write.
+
+### 9f. Restore and close
+
+After the session, leave the phone below the limits with `mp2650-charge/cur_state=0`, `charge_behaviour=auto`, `0x08=0x16` and the gauge charging; or unplug USB.
+
+### 9g. Back to R10
+
+**OWNER OK.** Package part `[QEMU]`, flash `[unverified]`. If R11 does not start, flash the R10 recovery image first; the rootfs modules are replaced by the package rollback once SSH returns.
+
+1. On the phone, as root:
+   ```sh
+   denniz-ui stop
+   cp /etc/apk/world /root/nord2-example-30
+   echo y | apk add --repositories-file /dev/null -X /root/nord2-example-8/rollback linux-oneplus-denniz=7.3.3-r11 oneplus-denniz-mobile=0.1-r3
+   cp /root/nord2-example-30 /etc/apk/world
+   sync; sha256sum /boot/boot.img       # expected 2040db985c…, the R10 phone image
+   ```
+   Rollback package hashes: `linux-oneplus-denniz-7.3.3-r11.apk` `7feb94b6…`, `oneplus-denniz-mobile-0.1-r3.apk` `41df8e4b…`.
+2. Enter fastboot and check the device as in step 3; without SSH, use the power button and boot menu. On the PC, in `$S`:
+   ```sh
+   sha256sum r10-boot.img                # LOCAL-ARTIFACT-DIGEST
+   fastboot flash recovery r10-boot.img
+   fastboot reboot recovery
+   ```
+
+**Not proven (R11):** nothing in R11 has run on the phone or its thermal/charging hardware; QEMU uses a plain Linux kernel with no modules and proves only package upgrade/rollback. The automatic policy is unexercised: thermal binding, battery zone creation, step-wise trip/hysteresis, cooling state transitions, fail-safe `45 C`, 5 s retry, and the `-EBUSY` manual `auto` refusal are untested. The 40 °C battery trip may be hard to reach safely and can remain unproven if only the SoC trip is reached. Charging below 16 °C is not inhibited; there is no capacity ceiling; charger identity/termination and the 12 h timer remain open; `bq28z610-0` if enumerated differently makes the battery zone fail-safe to `45 C` (inhibits charging); a dead charger bus cannot be switched off; thermal registration is best effort; battery polling adds a gauge read every 5 s (2 s while hot). R9/R10 display, cooling and charge controls are verified only in the built image/DTB and QEMU; the R10 rollback flash has not been run on the phone.
 
 ## Known gaps
 
