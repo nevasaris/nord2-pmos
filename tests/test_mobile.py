@@ -21,6 +21,7 @@ from nordbuild import apkbuild, config, remote_ops  # noqa: E402
 TESTING = REPO / "device/testing"
 MOBILE = TESTING / "oneplus-denniz-mobile"
 AREA = TESTING / "linux-oneplus-denniz/denniz-usable-area.patch"
+FIFO = TESTING / "linux-oneplus-denniz/denniz-display-fifo.patch"
 
 
 def added(patch: Path) -> str:
@@ -64,6 +65,76 @@ int main(void)
 """
 
 
+FIFO_HARNESS = """
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint16_t u16;
+#define __init
+#define __iomem
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define readl(p) (*(volatile uint32_t *)(p))
+#define writel(v, p) (*(volatile uint32_t *)(p) = (v))
+%s
+static uint32_t left[64], right[64];
+#define L(o) left[(o) / 4]
+#define R(o) right[(o) / 4]
+static void phone(void)	/* as read from the phone on 2026-12-28 */
+{
+	memset(left, 0, sizeof(left)); memset(right, 0, sizeof(right));
+	L(0x04) = 0x26; L(0x10) = 0x101; L(0x14) = 0x21c; L(0x18) = 0x960;
+	R(0x04) = 0x76; R(0x10) = 0x101; R(0x14) = 0x21c; R(0x18) = 0x960;
+	L(0x30) = 0x41d001be; L(0x34) = 0x41be01a3; L(0x3c) = 0x702; L(0x40) = 0x88c001be; L(0x44) = 0x3fff;
+	R(0x30) = 0x80600040; R(0x34) = 0x80400020; R(0x3c) = 0x80020; R(0x40) = 0x80c00020; R(0xc8) = 0x4200140;
+}
+static int refused(void)
+{
+	uint32_t before[64];
+
+	memcpy(before, right, sizeof(right));
+	return !lkfb_copy_fifo_levels(left, right) && !memcmp(before, right, sizeof(right));
+}
+int main(void)
+{
+	uint32_t before[64];
+	int bad = 0;
+
+	phone();
+	memcpy(before, left, sizeof(left));
+	if (!lkfb_copy_fifo_levels(left, right) || R(0x40) != 0x88c001be || R(0x30) != 0x41d001be ||
+	    R(0x34) != 0x41be01a3 || R(0x3c) != 0x702 || R(0x04))
+		bad += printf("levels not copied\\n");
+	if (R(0x44) || R(0xc8) != 0x4200140 || R(0x10) != 0x101 || memcmp(before, left, sizeof(left)))
+		bad += printf("wrote more than the levels\\n");
+	if (!refused())
+		bad += printf("must leave equal halves alone\\n");
+	phone(); L(0x10) = R(0x10) = 0x100;
+	if (!refused())
+		bad += printf("must leave stopped halves alone\\n");
+	phone(); R(0x14) = 0x438;
+	if (!refused())
+		bad += printf("must leave unequal halves alone\\n");
+	return bad != 0;
+}
+"""
+
+
+class DisplayFifoTests(unittest.TestCase):
+    def test_right_half_gets_the_levels_of_the_left_half(self):
+        text = added(FIFO)
+        defines = "".join(re.findall(r"#define RDMA_.*\n", text))
+        table = re.search(r"static const u16 lkfb_fifo_regs.*?\n};\n", text, re.S).group(0)
+        copy = re.search(r"static bool __init lkfb_copy_fifo_levels\(.*?\n}\n", text, re.S).group(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "fifo.c"
+            source.write_text(FIFO_HARNESS % (defines + table + copy))
+            subprocess.run(["cc", "-Wall", "-Wextra", "-Wno-pointer-arith", "-Werror", "-o", f"{tmp}/fifo", source],
+                           check=True)
+            result = subprocess.run([f"{tmp}/fifo"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
 class UsableAreaTests(unittest.TestCase):
     def test_contacts_below_the_usable_rows(self):
         match = re.search(r"static bool edt_ft5x06_contact_active\(.*?\n}\n", added(AREA), re.S)
@@ -89,7 +160,7 @@ class RecipeTests(unittest.TestCase):
         patches = [s.name for s in recipe.sources if s.name.endswith(".patch")]
         self.assertEqual(patches, ["denniz.patch", "denniz-volume-keys.patch", "denniz-lvts-confirm.patch",
                                    "denniz-touch.patch", "denniz-usable-area.patch", "denniz-ft3518-packets.patch",
-                                   "denniz-ft3518-identify.patch"])
+                                   "denniz-ft3518-identify.patch", "denniz-display-fifo.patch"])
 
     def test_touch_driver_is_blocked_by_default(self):
         text = (TESTING / "device-oneplus-denniz/modprobe.conf").read_text()

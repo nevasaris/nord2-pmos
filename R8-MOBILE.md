@@ -106,14 +106,44 @@ These come from the reports alone, with no raw log: chip ID and idle interrupts 
 1. **No CPU or GPU throttling.** Only the guard stops the shell at the limits.
 2. **No charging control** from Linux.
 3. **The rollback has not been run on the phone,** only in QEMU.
-4. **Picture faults** with both renderers, see the next section.
+4. **Picture faults.** Status bar flicker: fix ready, not installed. White lines with the GPU: open. See the next sections.
 5. **Long sessions.** 5 minutes is the longest on R8.
 6. **Shell stop needs SIGKILL** and leaves the unit `failed`, with both renderers.
 7. **The bus speed on R8 was not measured.** Right IDs and clean touch fit a correct speed but do not prove it. The present timing tool accepts only R7.
 
 Also not tested: more than two fingers, a finger that stays in the lower part, and which rows near the damage still sense touch.
 
+## Status bar flicker: cause found (2026-12-28)
+
+**The right half of the screen ran out of data at the start of a frame.** The bootloader sends the picture through two halves, 540 columns each. It sets the line buffer levels of the left half (RDMA0) only; the right half (RDMA1) kept its reset values.
+
+| | Left | Right, as the bootloader leaves it |
+| --- | --- | --- |
+| Entries filled before sending starts | 446 | 32 |
+| Entries used of 2240 | 2240 | 192 |
+| "Ran empty" flag | Clear | Set |
+
+That is why only the first rows moved, only in the right half (battery and the end of the clock), and why it went on while `phoc` was paused. The vendor driver gives both halves the same levels (OP-R `mtk_disp_rdma.c`, `mtk_rdma_set_ultra_l()`).
+
+Trial with the owner's OK: the 11 level registers were copied from left to right through `/dev/mem`, nothing else.
+
+| | Frames | Right half ran empty |
+| --- | --- | --- |
+| Before, text console at 30 Hz | 374 | **85** |
+| After, text console at 30 Hz | 355 | 0 |
+| After, Phosh with software drawing | 1238 in three counts | 0 |
+
+**The owner says it no longer flashes.** The values are lost at a restart. `denniz-display-fifo.patch` (kernel package r9) sets them at boot. **It is compiled and tested offline only: not installed, not flashed, never booted.** The driver is built into the kernel, so it needs the package and a flash of `recovery`.
+
+- **White lines and distortion with the GPU:** possibly the same cause, since GPU drawing competes for memory and a small buffer empties sooner. **Not tested.** Proof: count empty frames with the GPU before and after the change, and ask the owner whether the lines are gone.
+- **Pushes also ignore the panel's refresh signal** (measured: random phase, panel period 16.8 ms). That can still tear moving pictures. It is not what caused the flicker.
+
+Tool, raw values and counts: `~/nord2-work/denniz-picture-session/trial` on the PC.
+
 ## Picture faults: diagnosis from source and logs
+
+**Written before the cause above was found.**
+
 
 **No cause is proven.** Read offline on 2026-12-28: this repo's patches, the kernel tree they apply to, and the release sources of Phosh and phoc 0.59.0, wlroots 0.20.2, gmobile 0.7.5 and Mesa 26.3.3. The Phosh, phoc, wlroots and gmobile versions are those of Alpine 3.25; [ASSUMPTION] the phone has the same.
 

@@ -1,0 +1,87 @@
+diff --git a/drivers/soc/mediatek/denniz-lkfb.c b/drivers/soc/mediatek/denniz-lkfb.c
+--- a/drivers/soc/mediatek/denniz-lkfb.c
++++ b/drivers/soc/mediatek/denniz-lkfb.c
+@@ -18,6 +18,7 @@
+ #include <linux/delay.h>
+ #include <linux/init.h>
+ #include <linux/io.h>
++#include <linux/iopoll.h>
+ #include <linux/jiffies.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+@@ -33,6 +34,13 @@
+ #define MUTEX_BASE	0x14117000
+ #define MUTEX0_EN	0x20
+ #define MUTEX0_MOD	0x30
++#define RDMA0_BASE	0x14003000	/* line buffer of the left 540 columns */
++#define RDMA1_BASE	0x14103000	/* line buffer of the right 540 columns */
++#define RDMA_INT_STATUS	0x04		/* bit 4: ran empty */
++#define RDMA_GLOBAL_CON	0x10
++#define RDMA_SIZE_CON_0	0x14
++#define RDMA_SIZE_CON_1	0x18
++#define RDMA_FIFO_CON	0x40
+ #define LOGO_BASE	0x79206000	/* LK logo overlay (OVL0/OVL1 layer 1), pitch 4320 */
+ #define LOGO_SIZE	(4320 * 2400)
+ 
+@@ -69,6 +77,53 @@
+ 	schedule_delayed_work(&lkfb_work, msecs_to_jiffies(rate ? 1000 / min(rate, 60U) : 1000));
+ }
+ 
++/*
++ * LK sets the FIFO levels of RDMA0 only. RDMA1 keeps its reset values: it starts sending with 32 instead of
++ * 446 entries and uses 192 of 2240, runs empty at the start of a frame, and the first rows of the right half
++ * move left. The vendor driver gives both the same levels (mtk_rdma_set_ultra_l()), so copy them.
++ */
++static const u16 lkfb_fifo_regs[] = {
++	0x30, 0x34, 0x3c, RDMA_FIFO_CON, 0xa8, 0xac, 0xd0, 0xd4, 0xd8, 0xdc, 0xe8,
++};
++
++static bool __init lkfb_copy_fifo_levels(void __iomem *left, void __iomem *right)
++{
++	unsigned int i;
++
++	/* only for two equal, running halves of which the right one has the smaller start level */
++	if (!(readl(left + RDMA_GLOBAL_CON) & 1) ||
++	    readl(left + RDMA_GLOBAL_CON) != readl(right + RDMA_GLOBAL_CON) ||
++	    readl(left + RDMA_SIZE_CON_0) != readl(right + RDMA_SIZE_CON_0) ||
++	    readl(left + RDMA_SIZE_CON_1) != readl(right + RDMA_SIZE_CON_1) ||
++	    (readl(left + RDMA_FIFO_CON) & 0x3fff) <= (readl(right + RDMA_FIFO_CON) & 0x3fff))
++		return false;
++
++	for (i = 0; i < ARRAY_SIZE(lkfb_fifo_regs); i++)
++		writel(readl(left + lkfb_fifo_regs[i]), right + lkfb_fifo_regs[i]);
++	writel(0, right + RDMA_INT_STATUS);
++	return true;
++}
++
++static void __init lkfb_fix_right_half(void)
++{
++	void __iomem *left = ioremap(RDMA0_BASE, 0x1000);
++	void __iomem *right = ioremap(RDMA1_BASE, 0x1000);
++	u32 busy;
++
++	if (left && right) {
++		/* a frame takes 10 ms */
++		if (readl_poll_timeout(dsi + DSI_INTSTA, busy, !(busy & DSI_BUSY), 1000, 50000))
++			pr_warn("denniz-lkfb: display busy, FIFO levels left alone\n");
++		else
++			pr_info("denniz-lkfb: right half FIFO levels %s\n",
++				lkfb_copy_fifo_levels(left, right) ? "copied from the left half" : "left alone");
++	}
++	if (left)
++		iounmap(left);
++	if (right)
++		iounmap(right);
++}
++
+ static int __init lkfb_init(void)
+ {
+ 	u32 mode, mod;
+@@ -84,6 +139,7 @@
+ 			mode, mod);
+ 		goto fail;
+ 	}
++	lkfb_fix_right_half();
+ 	if (clear_logo) {
+ 		void *logo = memremap(LOGO_BASE, LOGO_SIZE, MEMREMAP_WC);
+ 
