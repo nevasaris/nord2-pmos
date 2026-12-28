@@ -1,6 +1,6 @@
 # R7: R6 with working touch, for the OnePlus Nord 2 5G (DN2103)
 
-**Status: installed on the phone on 2026-12-28 with the two packages; it starts cleanly. Touch is not usable yet:** the first supervised probe read chip ID `0x00 0x01` instead of `0x54 0x52`. Both autostarts are off. **Do not run `load` or `enable` with this version.** The cause is a touch bus that runs too fast. A temporary fix worked in one supervised start; R7 itself does not contain it. See [TOUCHSCREEN.md](TOUCHSCREEN.md) section 10.
+**Status: replaced on the phone by [R8](R8-MOBILE.md) on 2026-12-28. Touch is not usable in R7:** the first supervised probe read chip ID `0x00 0x01` instead of `0x54 0x52`. **Do not run `load` or `enable` with this version.** The cause is a touch bus that runs too fast. R8 contains the fix. See [TOUCHSCREEN.md](TOUCHSCREEN.md) section 10.
 
 **R6 is upgraded with two packages; do not reflash.** That keeps all data and does not touch `recovery`. [R6-MOBILE.md](R6-MOBILE.md) still describes everything not mentioned here.
 
@@ -69,7 +69,7 @@ QEMU used a plain Linux 7.3.3, not the phone's kernel. It has no touch chip, Mal
 
 ## Upgrade from R6 (needs approval to change the phone)
 
-Someone should be with the phone. Stop limits are unchanged: 60 °C on any SoC zone, 42 °C battery.
+Kept for a phone that still has R6. Someone should be with the phone. Stop limits are unchanged: 60 °C on any SoC zone, 42 °C battery.
 
 1. Copy the directory `upgrade-from-r6` to `/root/nord2-example-22` on the phone. Then, as root:
    ```sh
@@ -92,6 +92,8 @@ If touch misbehaves, run `denniz-touch disable` and restart. Do not unload or re
 
 ## Back to R6
 
+**Only from R7, and only if `/root/nord2-example-22` exists.** It was absent when R8 was installed. From R8, first go back to R7 with `/root/nord2-example-23/rollback`: [R8-MOBILE.md](R8-MOBILE.md), "Back to R7".
+
 ```sh
 denniz-touch disable; cp /etc/apk/world /root/nord2-example-35
 apk add --repositories-file /dev/null -X /root/nord2-example-22/rollback linux-oneplus-denniz=7.3.3-r6 oneplus-denniz-mobile=0.1-r0
@@ -108,8 +110,9 @@ Only for a phone without a working R6. **It replaces `userdata`: all data on the
 
 ## Not proven
 
-- Touch with R7 as installed. With the bus divider set by a test module, chip IDs, burst reads and two taps were right in one start (TOUCHSCREEN.md section 10). Repeated starts were not tested.
-- Two or more fingers were not tested live.
+What is still open on the phone's present system is in [R8-MOBILE.md](R8-MOBILE.md). For R7:
+
+- Touch with R7 as installed. With the bus divider set by a test module, chip IDs, burst reads and two taps were right in one start (TOUCHSCREEN.md section 10). R8 has the permanent fix and passed in four starts.
 - GPU sessions longer than 60 s, and heat under longer load. Do not leave it unattended.
 - All audio on the phone. PipeWire and WirePlumber are installed as in R6; the internal speaker and microphone are unsupported.
 

@@ -4,17 +4,18 @@ Offline research, 2026-12-27, updated the same day with one unprivileged reading
 
 > **Update, 2026-12-28:** the device-tree change is now packaged in kernel r6, for the experimental image in [R6-MOBILE.md](R6-MOBILE.md). There the module is blocked by default, and `denniz-touch` performs step 3 of this plan. R6 now runs on the phone; section 8 has the first live result, and everything before it was written earlier. The r4 packaging note in step 5 no longer applies: r6 carries the r5 thermal driver.
 >
-> **Later update, 2026-12-28:** the supervised R7 trial confirmed the bus-clock cause in one start with the divider set, and R8 is built, packaged and host-verified. R8 is **not yet installed or flashed on the phone**. See section 10 and [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 6.
+> **Later update, 2026-12-28:** the supervised R7 trial confirmed the bus-clock cause in one start with the divider set, and R8 was built with the fix.
+>
+> **Current state, 2026-12-28: touch works.** R8 is installed and flashed on the phone. The chip ID was right in four starts, touch loads at boot, and Phosh was used by touch. See "Supervised R8 result" in section 10 and [R8-MOBILE.md](R8-MOBILE.md). Sections 1 to 7 keep the original plan; do not repeat its steps.
 
 ## Summary
 
-- **Controller: FocalTech FT3518**, a separate touch chip on `i2c0` at address `0x38`. OnePlus's Android 11 and 13 sources and the shipped device-tree images all agree. Confidence is high, but **this phone's chip has not been read**.
+- **Controller: FocalTech FT3518**, a separate touch chip on `i2c0` at address `0x38`. OnePlus's Android 11 and 13 sources and the shipped device-tree images all agree. **Confirmed on this phone:** its ID reads `54 52`.
 - **The driver already exists.** The pinned kernel supports `focaltech,ft3518` in `edt-ft5x06`, and the port already builds it as a module.
 - **No firmware file is needed to start.** The chip runs from its own flash.
 - **What was missing is device tree only:** `i2c0` is switched off, and the touch supply `vtp` is described in a node that no driver uses.
-- **The device-tree change is written and built** (`denniz-touch.patch`, step 2), but not packaged, assembled into an image or flashed. Only the intended nodes differ from r3, and the modules on the phone still match.
-- **Next:** the user decides whether to flash a test image. The phone's `recovery` partition is backed up. The touch module must still be blocked first (step 3).
-- **Main unknown:** the source of the chip's 1.8 V I/O supply.
+- **The device-tree change is written and built** (`denniz-touch.patch`, step 2). It runs on the phone since R6, with the corrected bus divider since R8.
+- **Still open:** the bus speed on R8 was not measured, and the source of the chip's 1.8 V I/O supply is unknown.
 
 Labels: **[V]** verified in a cited source. **[I]** inferred. **[U]** unknown. "Verified" never means measured on this phone.
 
@@ -193,7 +194,7 @@ Missing, and not needed for Catacomb: wake gestures, fingerprint area, charger a
 | Step | Kernel build? | Size | Can it harm hardware? |
 | --- | --- | --- | --- |
 | 1. Read regulator and pin state | No | Small | No |
-| 2. Add the device-tree change | **Done**, not flashed | Small | Not until flashed |
+| 2. Add the device-tree change | **Done**, on the phone since R6 | Small | Not until flashed |
 | 3. Flash, power the chip, read its ID | No further build | Small | Low risk; first time power is applied |
 | 4. Test touch | No | Small | No |
 | 5. Make it permanent, test suspend | Package change only, if step 4 passes | Medium | Low |
@@ -226,7 +227,7 @@ This step prepares the ground. It does **not** identify the chip.
 
 **Still to read:** the four pins (root).
 
-### Step 2: device-tree change (written and built, not flashed)
+### Step 2: device-tree change (on the phone since R6)
 
 **Patch:** `device/testing/linux-oneplus-denniz/denniz-touch.patch`, on top of `denniz.patch` and `denniz-volume-keys.patch`. It only appends to the board file. It is **not** in `APKBUILD`.
 
@@ -440,14 +441,14 @@ Send the FT3518 board node upstream only when a proper denniz device tree exists
 
 | Question | Settled by |
 | --- | --- |
-| Is this phone's chip an FT3518? | Step 3 |
+| Is this phone's chip an FT3518? | **Answered:** yes, ID `54 52` |
 | Is LDO2 on now, and at what voltage? | **Answered:** off, set to 1.8 V |
-| Does the MT6360 accept the 3.0 V setting? | First boot of the test image: `VTP` should read 3,000,000 µV |
-| Where does the 1.8 V I/O supply come from? | Partly step 3: if the chip answers, the rail is on |
-| Are GPIO 204 and 205 already in I2C mode? | Step 1 |
-| Does `i2c0` work with the proposed clock? | Step 3 |
-| Does the glass still sense touch near the damage? | Step 4 |
-| Does this phone's firmware use the standard touch layout? | Step 4 |
+| Does the MT6360 accept the 3.0 V setting? | **Answered:** yes, `VTP` reads 3,000,000 µV |
+| Where does the 1.8 V I/O supply come from? | Partly answered: the chip answers, so the rail is on. **Which rail it is stays open** |
+| Are GPIO 204 and 205 already in I2C mode? | No longer matters: the bus works on R8 |
+| Does `i2c0` work with the proposed clock? | **Answered:** not with `clock-div = <5>`; with `<1>` in R8 it does (section 10). Speed not measured |
+| Does the glass still sense touch near the damage? | Partly answered: positions down to row 1676 were reported. The driver ignores rows from 1680 on, so **those were not mapped** |
+| Does this phone's firmware use the standard touch layout? | **Answered:** yes, once the bytes arrive correctly (section 10) |
 
 ---
 
@@ -455,7 +456,7 @@ Send the FT3518 board node upstream only when a proper denniz device tree exists
 
 **The chip is an FT3518** (`0x54 0x52`), confirmed on the second supervised boot. The first boot returned `0x00 0x01`; the bus speed explains it (section 10). **Touch did not work in Phosh:** taps produced presses and releases in the same frame, X up to 3999, and Y jumping between 0, 255 and 257.
 
-**Update, same day: solved with single-register reads.** The test module below worked on the phone with `ft3518_chunk=1`; bursts stayed corrupt. R7 has this built in for this board: [R7-MOBILE.md](R7-MOBILE.md). **Some starts still fail earlier, at the chip ID: see section 9.** The rest of this section is from before that test.
+**Update, same day: solved with single-register reads.** The test module below worked on the phone with `ft3518_chunk=1`; bursts stayed corrupt. R7 has this built in for this board: [R7-MOBILE.md](R7-MOBILE.md). Some R6 and R7 starts still failed earlier, at the chip ID (section 9); R8 fixes the cause. The rest of this section is from before that test.
 
 ### What went wrong
 
@@ -537,7 +538,7 @@ Nothing is installed: the module lies in `/run` and is gone after a reboot. Do *
 
 ## 9. Chip ID check and start order (2026-12-28)
 
-**Status: run once on the phone, on a fresh start. It refused the chip as designed:** no touch device, `VTP` off. The reads were `00 01`, `54 52`, `0b 01`, `0b 01`, `54 01`, `0b 52`, then four times `0b 01`, all without an I2C error. **The trial series below is stopped; section 10 comes first.**
+**Status: run once on the phone, on a fresh start. It refused the chip as designed:** no touch device, `VTP` off. The reads were `00 01`, `54 52`, `0b 01`, `0b 01`, `54 01`, `0b 52`, then four times `0b 01`, all without an I2C error. **The trial series below was stopped and is not needed any more:** section 10 has the cause, and R8 the fix.
 
 ### What was seen
 
@@ -616,7 +617,7 @@ Before every start: phone cool, SSH works, shell off, touch autostart off.
 
 **Never try again without a restart, and do not unload the driver.** Stop at 60 °C SoC, 42 °C battery, a changed picture or a lost SSH session.
 
-**After five good starts:** the next packages are `7.3.3-r8` and `0.1-r2`. They are built and host-verified (section 10); the upgrade was tested in QEMU. They are not yet installed on the phone. Then one `probe` and two `load` in three different boots before `denniz-touch enable`.
+**What happened instead:** packages `7.3.3-r8` and `0.1-r2` were installed after the trial in section 10. One `probe` and two `load` passed in three different boots before `denniz-touch enable`.
 
 ## 10. Why reads are wrong without an error (2026-12-28)
 
@@ -729,11 +730,27 @@ Two fresh starts on 2026-12-28, one probe each, same modules. Raw output: `tests
 - **Events, start B:** two taps gave two contacts, each with one press and one release about 0.15 s later, at (590, 796) and (562, 815). An earlier capture ended without any event.
 - Afterwards the phone was restarted into normal R7: both modules absent, touch autostart off. Nothing was flashed.
 
-**Cause 1 is confirmed for this start,** by the criteria set before the test. **Limits:** one start per setting, and good IDs had also appeared by chance before the change. Not tested: repeated starts at `0004`, a recorded drag, two fingers, corners, the lower screen part, longer use, and R8 on the phone.
+**Cause 1 is confirmed for this start,** by the criteria set before the test. **Limits:** one start per setting, and good IDs had also appeared by chance before the change. Repeated starts, a recorded drag, two fingers and corners were tested later, on R8 (below).
 
 ### Permanent fix (R8)
 
-`denniz-touch.patch` sets `clock-div = <1>` for `i2c0` only, so mainline computes the divider and timings together. The driver computes about 403 kHz in the offline test. The changed device tree requires a new `boot.img`, `make verify`, and separate approval to flash `recovery`. The R8 build finished and passed `make verify`; its boot image contains the corrected Denniz DTB. The R7-to-R8 upgrade and R8-to-R7 rollback passed in QEMU. The R8 package signing key differs from R7's, so its public key is included in the upgrade bundle and must be copied to `/etc/apk/keys` before the upgrade. See [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 6 for the build ID, hashes, R8 boot-image check and phone steps. Recheck transfer timings, consistent IDs and real touch events on the resulting phone boot before enabling autostart.
+`denniz-touch.patch` sets `clock-div = <1>` for `i2c0` only, so mainline computes the divider and timings together. The driver computes about 403 kHz in the offline test. The changed device tree requires a new `boot.img`, `make verify`, and separate approval to flash `recovery`. The R8 build passed `make verify`, and was installed and flashed on 2026-12-28; its boot image contains the corrected Denniz DTB. The R7-to-R8 upgrade and R8-to-R7 rollback passed in QEMU. The R8 package signing key differs from R7's, so its public key is included in the upgrade bundle and must be copied to `/etc/apk/keys` before the upgrade. See [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 6 for the build ID, hashes, R8 boot-image check and phone steps.
+
+### Supervised R8 result
+
+Four starts on 2026-12-28 with the installed driver and no test module. Raw excerpts: `tests/touch/trial-r8.txt`. All values: [R8-MOBILE.md](R8-MOBILE.md).
+
+| | Result |
+| --- | --- |
+| Chip ID | `54 52` in 6 of 6 reads in each start. Raw reads are kept for starts 1 and 4; starts 2 and 3 are from the session report |
+| Events, starts 1 to 3 | 22 contacts, all ended, X 67–1023 and Y 28–1676. Two fingers and one drag in each start; all four corners of the usable area in start 3 |
+| Bad packets | No `malformed` line in the kernel log of start 4; none in starts 1 to 3 according to the session reports |
+| Autostart | On since start 3; verified with one restart |
+| Phosh, software drawing | About 3 minutes; the owner confirmed unlock, app list, opening an app, keyboard, scrolling and home |
+
+**The fix holds in four starts.** R6 and R7 had misread the ID in several.
+
+**The transfer times were not measured on R8,** although this plan asked for it before autostart. `tools/i2c0-diag` accepts only R7 with `clock-div = 5`, so it needs a change first. The speed of about 403 kHz is still only computed.
 
 [opk]: https://github.com/OnePlusOSS/android_kernel_oneplus_mt6893/tree/LOCAL-ARTIFACT-DIGEST
 [opm]: https://github.com/OnePlusOSS/android_vendor_mediatek_kernel_modules_mt6893/tree/LOCAL-ARTIFACT-DIGEST

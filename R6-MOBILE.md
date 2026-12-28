@@ -1,6 +1,6 @@
 # R6: experimental mobile image for the OnePlus Nord 2 5G (DN2103)
 
-**Status: runs on the phone. Its touch driver is faulty: upgrade to R7 without flashing, see [R7-MOBILE.md](R7-MOBILE.md), which also has the live results.** The text below was written before the first boot. One handset only: its panel is damaged at the bottom, and the image contains its private Wi-Fi calibration. Do not publish it.
+**Status: replaced on the phone by [R8](R8-MOBILE.md). Touch does not work reliably in R6 or R7: the bus runs too fast.** Live results of R6 are in [R7-MOBILE.md](R7-MOBILE.md), those of R8 in R8-MOBILE.md. The text below was written before the first boot. One handset only: its panel is damaged at the bottom, and the image contains its private Wi-Fi calibration. Do not publish it.
 
 | | |
 | --- | --- |
@@ -121,6 +121,8 @@ sudo denniz-gpu info       # note the GPU clock
 Then connect Wi-Fi with `nmtui` and log in once over Wi-Fi. Leave it idle for 30 minutes before going on.
 
 ### Touch
+
+**Not with R6 or R7.** Use R8, where these steps passed on the phone. There, `enable` also needs good starts in three boots.
 
 ```sh
 sudo denniz-touch probe     # asks for "yes", powers the chip, reads its ID

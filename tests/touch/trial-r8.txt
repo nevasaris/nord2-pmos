@@ -1,0 +1,103 @@
+# Raw excerpt of the supervised R8 session on the DN2103, 2026-12-28. Results and limits: R8-MOBILE.md.
+# Lines are as printed; unrelated lines are left out, and the user name and device serial are not included.
+# The phone clock was about three days behind until it was corrected during the Phosh session, so evtest and early journal times are not real dates.
+
+# Package upgrade
+(1/2) Upgrading linux-oneplus-denniz (7.3.3-r7 -> 7.3.3-r8)
+(2/2) Upgrading oneplus-denniz-mobile (0.1-r1 -> 0.1-r2)
+* ==> Installing: /boot/initramfs
+* ==> Installing: /boot/boot.img
+
+# Recovery flash
+Sending 'recovery' (38008 KB)                      OKAY [  0.861s]
+Writing 'recovery'                                 OKAY [  0.083s]
+Rebooting into recovery                            OKAY [  3.793s]
+
+# First R8 start: denniz-touch probe
+touch supply VTP (LDO2): disabled 3000000
+SoC 36420 mC (cpu-l3-thermal, 17 zones), battery 28400 mC
+PASS: nothing is powered yet
+the driver accepted the chip: FT3518, ID 54 52
+[   40.198233] edt_ft5x06 0-0038: ft3518 id after reset, read 1: 54 52, error 0
+[   40.302317] edt_ft5x06 0-0038: ft3518 id after reset, read 2: 54 52, error 0
+[   40.406292] edt_ft5x06 0-0038: ft3518 id after reset, read 3: 54 52, error 0
+[   40.408642] edt_ft5x06 0-0038: ft3518 id before use, read 1: 54 52, error 0
+[   40.510012] edt_ft5x06 0-0038: ft3518 id before use, read 2: 54 52, error 0
+[   40.614271] edt_ft5x06 0-0038: ft3518 id before use, read 3: 54 52, error 0
+interrupts in 3 s, without touching: 0
+PASS: good starts of this driver: 1. Next: denniz-touch test
+
+# Second R8 start: denniz-touch load. Third R8 start: the same
+touch is on for this boot, good starts of this driver: 2
+touch is on for this boot, good starts of this driver: 3
+
+# Third R8 start: four corners and two fingers (filtered: slot, tracking ID, position)
+Event: time 1798236979.657330, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 0
+Event: time 1798236979.657330, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 67
+Event: time 1798236979.657330, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 96
+Event: time 1798236979.801548, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+Event: time 1798236981.932229, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 1
+Event: time 1798236981.932229, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 968
+Event: time 1798236981.932229, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 123
+Event: time 1798236982.174387, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+Event: time 1798236984.786403, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 2
+Event: time 1798236984.786403, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 88
+Event: time 1798236984.786403, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 1585
+Event: time 1798236984.955171, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+Event: time 1798236985.781911, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 3
+Event: time 1798236985.781911, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 1005
+Event: time 1798236985.781911, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 1566
+Event: time 1798236985.976847, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+Event: time 1798236997.063983, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 4
+Event: time 1798236997.063983, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 726
+Event: time 1798236997.063983, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 1049
+Event: time 1798236997.063983, type 3 (EV_ABS), code 47 (ABS_MT_SLOT), value 1
+Event: time 1798236997.063983, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 5
+Event: time 1798236997.063983, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 351
+Event: time 1798236997.063983, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 1312
+Event: time 1798236997.330122, type 3 (EV_ABS), code 47 (ABS_MT_SLOT), value 0
+Event: time 1798236997.330122, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+Event: time 1798236997.330122, type 3 (EV_ABS), code 47 (ABS_MT_SLOT), value 1
+Event: time 1798236997.330122, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+
+# Third R8 start: slow drag, first and last lines
+Event: time 1798237000.495425, type 3 (EV_ABS), code 47 (ABS_MT_SLOT), value 0
+Event: time 1798237000.495425, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 6
+Event: time 1798237000.495425, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 808
+Event: time 1798237000.495425, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 28
+...
+Event: time 1798237001.361765, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 545
+Event: time 1798237001.361765, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 1658
+Event: time 1798237001.369988, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 1676
+Event: time 1798237001.377993, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+
+# Fourth R8 start: touch loaded at boot, denniz-touch enable was run before the restart
+[    0.000000] Linux version 7.3.3-oneplus-denniz (...) #1 SMP PREEMPT Mon Dec 28 09:53:58 UTC 2026
+[   15.910128] edt_ft5x06 0-0038: ft3518 id after reset, read 1: 54 52, error 0
+[   16.018103] edt_ft5x06 0-0038: ft3518 id after reset, read 2: 54 52, error 0
+[   16.126122] edt_ft5x06 0-0038: ft3518 id after reset, read 3: 54 52, error 0
+[   16.132962] edt_ft5x06 0-0038: ft3518 id before use, read 1: 54 52, error 0
+[   16.242392] edt_ft5x06 0-0038: ft3518 id before use, read 2: 54 52, error 0
+[   16.350355] edt_ft5x06 0-0038: ft3518 id before use, read 3: 54 52, error 0
+[   16.356173] input: generic ft5x06 (48) as /devices/platform/11015000.i2c0/i2c-0/0-0038/input/input3
+
+# Same start: Phosh with software drawing
+shell: active, at boot: disabled
+renderer: software, rows: 1680, scale: 2
+touch: on
+SoC 37628 mC (cpu-l0-thermal, 17 zones), battery 27800 mC
+LVTS: 7 controllers armed
+2026-12-26T00:20:15+02:00 oneplus-denniz denniz-guard[1608]: SoC 37291 mC (cpu-l2-thermal, 17 zones), battery 27800 mC
+2026-12-26T00:20:47+02:00 oneplus-denniz denniz-guard[1608]: SoC 36558 mC (cpu-l1-thermal, 17 zones), battery 27800 mC
+2026-12-26T00:21:18+02:00 oneplus-denniz denniz-guard[1608]: SoC 39569 mC (cpu-l0-thermal, 17 zones), battery 27900 mC
+2026-12-26T00:21:50+02:00 oneplus-denniz denniz-guard[1608]: SoC 40288 mC (cpu-l0-thermal, 17 zones), battery 28200 mC
+2026-12-28T13:42:59+02:00 oneplus-denniz denniz-guard[1608]: SoC 43024 mC (cpu-l0-thermal, 17 zones), battery 28600 mC
+2026-12-28T13:43:31+02:00 oneplus-denniz denniz-guard[1608]: SoC 39126 mC (cpu-l2-thermal, 17 zones), battery 29000 mC
+Dec 26 00:20:38 oneplus-denniz phoc[1607]: [libinput] event3  - generic ft5x06 (48): client bug: event processing lagging behind by 22ms, your system is too slow
+Dec 26 00:21:08 oneplus-denniz phoc[1607]: [libinput] event3  - generic ft5x06 (48): client bug: event processing lagging behind by 25ms, your system is too slow
+Dec 26 00:21:09 oneplus-denniz phoc[1607]: [libinput] event3  - generic ft5x06 (48): client bug: event processing lagging behind by 22ms, your system is too slow
+Dec 28 13:43:52 oneplus-denniz systemd[1]: denniz-guard.service: Consumed 9.386s CPU time over 2min 59.132s wall clock time, 4.8M memory peak.
+Dec 28 13:43:55 oneplus-denniz systemd[1]: denniz-ui.service: State 'stop-sigterm' timed out. Killing.
+Dec 28 13:43:55 oneplus-denniz systemd[1]: denniz-ui.service: Killing process 1607 (phoc) with signal SIGKILL.
+Dec 28 13:43:55 oneplus-denniz systemd[1]: denniz-ui.service: Main process exited, code=killed, status=9/KILL
+Dec 28 13:43:55 oneplus-denniz systemd[1]: denniz-ui.service: Failed with result 'timeout'.

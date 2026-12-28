@@ -1,10 +1,12 @@
-# Phone test checklist: next session with the owner at the phone
+# Phone test checklist: sessions with the owner at the phone
 
-Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 and 5 ran later that day; the results are in step 5.
+> **Done on 2026-12-28: steps 1 and 3 to 6.** The phone runs R8 with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.**
+
+Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
 > **A failed install can lose phone data.** The owner decided that no `userdata` backup is needed, so none will be made. If an upgrade or flash leaves the phone unbootable, the full repair is to flash `userdata`, which erases everything on it. **Return to stock Android is not verified.** The saved TWRP image restores `recovery` only, not data and not Android.
 
-**R7 is already on the phone according to R7-MOBILE.md.** Step 2 is therefore only for a phone that still reports R6. Step 1 decides.
+Step 2 is only for a phone that still reports R6. Step 1 decides.
 
 | Mark | Meaning |
 | --- | --- |
@@ -63,10 +65,10 @@ ls /var/lib/denniz/touch-enabled
 | Check | Expected |
 | --- | --- |
 | Kernel | `7.3.3-oneplus-denniz` |
-| Packages | `linux-oneplus-denniz-7.3.3-r7` and `oneplus-denniz-mobile-0.1-r1`: skip to step 3. With `7.3.3-r6` and `0.1-r0`: do step 2 |
-| `denniz-ui status` | Shell inactive and disabled, 17 zones, about 30 to 37 °C, `LVTS: 7 controllers armed` |
-| `lsmod` | Prints nothing. If the driver is listed, do step 3 first |
-| `touch-enabled` | No such file. If it exists, run `sudo denniz-touch disable`, then step 3 |
+| Packages | **Now:** `linux-oneplus-denniz-7.3.3-r8` and `oneplus-denniz-mobile-0.1-r2`; steps 2 to 6 are done. Before R8: `linux-oneplus-denniz-7.3.3-r7` and `oneplus-denniz-mobile-0.1-r1`: skip to step 3. With `7.3.3-r6` and `0.1-r0`: do step 2 |
+| `denniz-ui status` | Shell inactive and disabled (`failed` after a stop that needed SIGKILL), 17 zones, about 30 to 37 °C, `LVTS: 7 controllers armed` |
+| `lsmod` | On R8 with autostart: `edt_ft5x06` is listed, and that is right. Before R8: prints nothing; if the driver is listed there, do step 3 first |
+| `touch-enabled` | On R8: exists. Before R8: no such file; if it exists there, run `sudo denniz-touch disable`, then step 3 |
 
 - **Stop when:** other package versions, fewer than 7 controllers, or SSH does not connect.
 - **Rollback:** none needed.
@@ -113,7 +115,7 @@ fastboot getvar is-userspace
 fastboot reboot recovery
 ```
 
-- **Expected:** exactly one device, `product: oplus6893`, `is-userspace: no`. SSH returns. Wait a minute, then repeat step 1: `lsmod | grep edt` prints nothing and 7 controllers are armed.
+- **Expected:** exactly one device, `product: oplus6893`, `is-userspace: no`. SSH returns. Wait a minute, then repeat step 1: 7 controllers are armed, and `lsmod | grep edt` prints nothing unless touch autostart is on.
 - **Stop when:** no device or more than one device is listed, or the phone does not come back.
 - **Rollback:** if it hangs, the watchdog should restart it; otherwise hold the power button and choose **Recovery** in the boot menu. If R7 does not start after step 2, flashing `recovery` does not undo the package change.
 
@@ -202,15 +204,15 @@ Tap three times, tap the corners, use two fingers once, then drag one finger slo
 - **Stop when:** bytes are doubled, `malformed` lines appear, a contact does not end, or a position is out of range. Keep the log.
 - **Rollback:** step 3.
 
-## 6. R8: BUILT AND HOST-VERIFIED; NOT RUN ON THE PHONE
+## 6. R8: INSTALLED AND FLASHED ON 2026-12-28
 
-**Nothing in this section has been done to the phone yet.** R8 sets `clock-div = <1>` for the touch bus. That change is in the device tree inside the kernel, so **R8 needs a flash of `recovery`** as well as the package upgrade. Package installation and recovery flash are separate owner approvals.
+**All of 6a to 6d is done, including touch autostart.** The rollbacks were not run. R8 sets `clock-div = <1>` for the touch bus. That change is in the device tree inside the kernel, so **R8 needs a flash of `recovery`** as well as the package upgrade. Package installation and recovery flash are separate owner approvals.
 
 - [x] Start B showed a slow enough bus **and** a good chip ID (section 5 result).
 - [x] Build finished and `make verify` passes.
 - [x] `make test` passes: 111 run, 8 skipped on 2026-12-28.
 - [x] R7-to-R8 package directory exists with checksums, and upgrade and rollback passed in QEMU.
-- [ ] Owner agreed to install the packages and flash `recovery` (separate approvals).
+- [x] Owner agreed to install the packages and flash `recovery` (separate approvals).
 
 | R8 host artifact | Value |
 | --- | --- |
@@ -229,7 +231,7 @@ R8 packages are signed with a new build key (`builder@local-example.rsa.pub`). T
 
 ### 6a. Install the packages
 
-**OWNER OK.** Copy the directory to `/root/nord2-example-23` as in step 2, check its hashes, then as root:
+**OWNER OK.** `[used]`: exactly two packages changed. Copy the directory to `/root/nord2-example-23` as in step 2, check its hashes, then as root:
 
 ```sh
 install -m 644 /root/nord2-example-23/builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub
@@ -242,14 +244,17 @@ install -m 644 /boot/boot.img /tmp/nord2-example-24.img
 
 - **Expected:** exactly two packages, `7.3.3-r8` and `0.1-r2`.
 - **Stop when:** any other package count, or an apk error.
-- **Rollback:** `/root/nord2-example-22` must still be on the phone. The old packages are also in `/root/nord2-example-23/rollback` if needed.
+- **Rollback** `[QEMU]`, as root: the old packages are in `/root/nord2-example-23/rollback`. **`/root/nord2-example-22` was absent on the phone, so do not rely on it.**
   ```sh
+  denniz-touch disable
   cp /etc/apk/world /root/nord2-example-36
-  echo y | apk add --repositories-file /dev/null -X /root/nord2-example-22/upgrade linux-oneplus-denniz=7.3.3-r7 oneplus-denniz-mobile=0.1-r1
+  echo y | apk add --repositories-file /dev/null -X /root/nord2-example-23/rollback linux-oneplus-denniz=7.3.3-r7 oneplus-denniz-mobile=0.1-r1
   cp /root/nord2-example-36 /etc/apk/world
   ```
 
 ### 6b. Check the boot image on the PC
+
+`[used]`: all three checks passed. The image is `LOCAL-ARTIFACT-DIGEST`.
 
 **Use the phone's own `/boot/boot.img`, not the `boot.img` from the R8 build.** The build's image looks for the partition UUIDs of its own `userdata` image and would not find this phone's system.
 
@@ -268,7 +273,7 @@ test -s new.ids && cmp new.ids old.ids && echo SAME
 
 ### 6c. Flash `recovery`
 
-**OWNER OK, separately.** Enter fastboot with the first four commands of step 3, then:
+**OWNER OK, separately.** `[used]`: `OKAY` for sending and writing, and the R8 kernel started. Enter fastboot with the first four commands of step 3, then:
 
 ```sh
 fastboot getvar partition-size:recovery     # 8000000, with or without 0x
@@ -278,7 +283,7 @@ fastboot reboot recovery
 
 - **Expected:** `OKAY` for sending and writing. After the start, step 1 shows `7.3.3-r8` and `0.1-r2`, and no touch driver is loaded.
 - **Stop when:** an error, a second device, or another product or size. Do not flash another partition.
-- **Rollback:** this puts back what `recovery` holds now, the R6 kernel, which also runs the R7 modules. Then undo the packages as in 6a.
+- **Rollback** `[unverified]`: if the phone still starts, do the package rollback of 6a first, without a restart in between; otherwise do it afterwards. The flash puts back what `recovery` held before R8, the R6 kernel, which also runs the R7 modules.
   ```sh
   fastboot flash recovery ~/nord2-work/denniz-r6-flash-7TCIUvfL/boot.img
   fastboot reboot recovery
@@ -286,7 +291,7 @@ fastboot reboot recovery
 
 ### 6d. Touch on R8
 
-**OWNER OK.** R8 has the ID check built in, so the installed tool is used:
+**OWNER OK.** `[used]`. R8 has the ID check built in, so the installed tool is used:
 
 ```sh
 sudo denniz-touch check
@@ -297,16 +302,26 @@ sudo denniz-touch test
 - **Expected:** `PASS`, then the same touch results as in step 5.
 - **Stop when:** as in step 5.
 - **Rollback:** `sudo denniz-touch disable`, then step 3.
-- **Autostart comes last,** with its own **OWNER OK**: one `probe` and two `sudo denniz-touch load` in three different starts, then `sudo denniz-touch enable`.
+- **Autostart comes last,** with its own **OWNER OK**: one `probe` and two `sudo denniz-touch load` in three different starts, then `sudo denniz-touch enable`. `[used]`
+
+### Result, 2026-12-28
+
+| Step | Result |
+| --- | --- |
+| One `probe`, two `load`, three starts | `54 52` six times in each |
+| Recorded touch in each start | 22 contacts in all, every one ended, all in range. Corners, two fingers and a drag |
+| `enable` and one restart | Touch loaded by itself, `54 52` six times |
+| Phosh, software drawing, about 3 minutes | Unlock, app list, opening an app, keyboard, scrolling and home work, confirmed by the owner. At most 43.956 °C SoC and 29.1 °C battery |
+| `denniz-ui stop` | Needed SIGKILL; the unit ended `failed` |
+
+In the third start the owner tapped once on each lower side; no taps were missed. Details: [R8-MOBILE.md](R8-MOBILE.md).
 
 ## Known gaps
 
-- **The phone's present state is taken from notes**, not read. Step 1 settles it.
 - **The login name is not in the repo.**
 - **The bus speed on R8 cannot be measured with the present bundle.** `try.sh` accepts only `7.3.3-r7`, and the timing module refuses unless the device tree says `clock-div = 5`. TOUCHSCREEN.md asks for a new timing check on R8, so a changed module is needed.
-- **R8 has not been installed or flashed on the phone.** Its host build, QEMU image boot, R7-to-R8 upgrade and R8-to-R7 rollback passed.
-- **Whether the phone's `/boot/boot.img` keeps its partition UUIDs after an upgrade** has not been checked. 6b tests it before any flash.
-- **Package rollback has only run in QEMU:** R6-to-R7 and R7-to-R8 upgrades and rollbacks, not on the phone.
+- **No rollback has run on the phone:** the package rollbacks passed in QEMU only, and `recovery` was not flashed back.
+- **Not tested on R8:** Phosh on the GPU, and sessions longer than about 3 minutes.
 - **No way back to stock Android is verified, and there is no backup of the present `userdata`.**
 
 ## Last resort: the phone does not start any more
