@@ -4,7 +4,7 @@ Offline review after R9. **The phone was not contacted.** This note covers the i
 
 ## Verdict
 
-**R9 is not safe to leave alone on USB.** Its LVTS reset path is a useful last resort, but R9 has no CPU or GPU slowdown, and Linux cannot inspect or stop the charger. The most urgent charging fact — the live MP2650 charge-voltage, termination, watchdog and battery-temperature settings — is still unknown.
+**R9 is still not safe to leave alone on USB.** Its LVTS reset path is a useful last resort, but R9 has no CPU or GPU slowdown, and Linux cannot inspect or stop the charger. The supervised read of 2026-12-28 found charging enabled, the chip's battery-temperature input **disabled**, and the charge-voltage limit at 4.3625 V per cell; hardware termination and the 12 h safety timer are enabled and the watchdog is disabled. Neither the charger chip nor Linux provides an active battery-temperature cutoff.
 
 The smallest heat change with good evidence is now written: mainline CPU idle-injection cooling at the existing 75 °C and 95 °C passive trips. It never raises a clock or voltage. It does **not** cool the GPU, make charging safe, or make unattended use acceptable.
 
@@ -20,7 +20,7 @@ The smallest heat change with good evidence is now written: mainline CPU idle-in
   - vendor LVTS and CPUFreq sources named in `PHASE-3-DESIGN.md` and `PHASE-3B-SENSORS.md`.
 - Pinned kernel source on build-host.example.invalid: `~/nord2-work/denniz-pipeline-r9/kernel-dev/pristine`, base `b47fa6cd6f7c`.
 
-No MP2650 datasheet, bootloader source, battery maker limits, live charger registers, actual CPU frequency, or GPU clock value was available. Statements below distinguish source facts from inference.
+No MP2650 datasheet, bootloader source, battery maker limits, actual CPU frequency or GPU clock value was available. The live charger registers were read once on 2026-12-28 (below); all other charger statements remain source facts or inference.
 
 # Part 1: present state
 
@@ -77,11 +77,26 @@ The MP2650 header says register `0x09` selects a watchdog, charge safety timer a
 
 Stock's later register-by-register reset writes `0x36` to register `0x0a` (`oplus_mp2650.c:1283-1294`), which the header decodes as NTC control disabled (`oplus_mp2650.h:242-246`). Android supplies its own software temperature bands. Linux supplies none. Until `0x0a` is read, assume the charger chip's battery-temperature cutoff is unavailable.
 
+### Live read, 2026-12-28 (supervised, read-only)
+
+The documented Part 4A probe was run once over USB SSH on the physical phone, with the newly pinned image host key (`[host-key fingerprint omitted]`, matching the key packaged in the rootfs). It proved `7.3.3-oneplus-denniz` built `Mon Dec 28 14:53:08 UTC 2026`, packages `linux-oneplus-denniz-7.3.3-r9` and `oneplus-denniz-mobile-0.1-r3`, 17 zones and 7 LVTS controllers. Initial and final temperatures were about 39.6-39.9 °C SoC and 30.7 °C battery; no limit was approached. Adapter `i2c-6` (`1101a000.i2c11`) had no driver bound on `6-005c`; only the six approved registers were read, with no writes, module, install or reboot.
+
+| Reg | Raw | Vendor-header decode (`oplus_mp2650.h`) |
+| --- | --- | --- |
+| `0x04` | `0x68` | charge-full voltage bits 6-1 = 52: 3712.5 + 52 x 12.5 = **4362.5 mV per cell (8.725 V pack)**; recharge bit 0 = 0 (100 mV) |
+| `0x08` | `0x16` | charge enable bit 4 = 1 (**charging enabled**); learn bit 3 = 0 (not suspended); OTG bit 5 = 0; no reset; BFET enabled |
+| `0x09` | `0x4C` | charge termination enable bit 6 = 1 (**enabled**); safety timer bit 3 = 1, fast-charge timer bits 2-1 = 12 h (**enabled**); watchdog bits 5-4 = 00 (**disabled**) |
+| `0x0A` | `0x36` | NTC control bits 5-4 = 11 (**temperature input disabled**); COOL/WARM thresholds at defaults; JEITA bits raw |
+| `0x13` | `0x3B` | charging status bits 3-2 = fast charge; PPM bit 4 = VINDPM/INDPM; AICL bit 5 = max input detected; no VSYS UV or battery UVLO; bit 1 reads not-power-good per header despite active charging, so treat bit 1 with caution |
+| `0x15` | `0x1D` | revision bits 2-0 = 5, configuration bits 5-3 = 3; does **not** match the header's MP2650 code 000, so exact chip identity remains open (driver also serves MP2762A) |
+
+The gauge showed `status=Charging`, 96% capacity, 8.610 V pack and +32 to +41 mA, with the USB supply at 5 V and no PD contract. The values of `0x08`/`0x09`/`0x0A` match the vendor's register-by-register reset write set (`oplus_mp2650.c:1283-1294`), whereas `0x04` does not (that reset writes 4200 mV). Which boot stage left this state is unknown. `0x09 = 0x4C` also matches the vendor's 8 h/12 h timer configuration function, not its init path that disables termination and the timer and enables the 40 s watchdog. Register `0x14` (faults), `0x02` (charge current limit), `0x00` (input current limit) and `0x03` (termination current) were not read.
+
+**Consequence:** the charger's own battery-temperature cutoff is off on this phone, and Linux still has no temperature policy or way to stop charging. Charge termination and the safety timer are on, but what the chip does on timer expiry or a fault is still unknown.
+
 ### USB left connected at 100%
 
-**Unknown, and not proven safe.** At about 98%, the gauge once showed a 95-104 mA top-up at 8.734-8.738 V, then zero current about 24 s later; two later windows also showed zero (`PHASE-3.md:101-108`). This fits charge termination or a top-up/recharge cycle, but no full charge was observed.
-
-Stock source requests `recharge_after_full` (`oplus6893_20817_charger.dtsi:136`) and has both chip-status and software-full paths. But stock init also disables chip termination and the safety timer. Therefore the behavior at 100% depends on live register state left by bootloader/Android. It may stop and periodically top up, hold constant voltage, or use another protection path. No claim beyond the short 98% observation is justified.
+**Still unproven.** At about 98%, the gauge once showed a 95-104 mA top-up at 8.734-8.738 V, then zero current about 24 s later; two later windows also showed zero (`PHASE-3.md:101-108`). This fits charge termination or a top-up/recharge cycle, but no full charge was observed. The live read confirms hardware termination and a 12 h safety timer are enabled and gives a charge-voltage limit of 4.3625 V per cell (above the chip default 4.2 V and below the vendor normal 4.425 V, for a pack with 1311 cycles). Stock source requests `recharge_after_full` (`oplus6893_20817_charger.dtsi:136`), so a top-up/recharge cycle is expected; whether the enabled safety timer actually stops a full charge is not established. With NTC control disabled, nothing in the charger watches battery temperature; only the gauge reports it and Linux does nothing with it. No unattended-power claim is justified.
 
 # Part 2: options, smallest first
 
@@ -138,6 +153,8 @@ Charging remains design and probe plan only.
 Every stage requires the owner at the phone. Keep it out of its case on a non-flammable surface. No plain `reboot`; use the established bootloader/recovery route. **Stop:** SoC 50 °C for the first r10 checks, later 60 °C; battery 42 °C or +10 °C from start; rise over 5 °C/s; unreadable/frozen sensor for 10 s; SSH loss over 15 s; kernel warning; unexpected reset; swelling, smell or hissing. On heat or battery concern, stop load and unplug USB; do not rely on poweroff.
 
 ## A. First phone test: R9 read-only charger facts
+
+**Done 2026-12-28; result and decode in Part 1 (live read).** Original instructions:
 
 **OWNER OK:** connect USB/SSH and allow one supervised `sudo` read. Do not install, reboot or scan a bus.
 
@@ -202,4 +219,4 @@ Pass: command completes more slowly than a separately approved state-0 baseline,
 
 ## Biggest unknown
 
-The live MP2650 register state — especially charge voltage, termination, timer/watchdog and NTC mode — determines whether USB left connected is merely aging the pack or can become unsafe. It must be read before any unattended-power claim.
+The NTC control is disabled, so no battery-temperature cutoff was found in the charger, and the exact chip identity is not settled (`0x15 = 0x1D`). Whether chip termination and the 12 h timer reliably stop charging, what happens on a fault or timer expiry, the unread current/termination/fault registers (`0x00`, `0x02`, `0x03`, `0x14`), and the cell maker's limits for this 1311-cycle pack remain unknown. USB left connected cannot be called safe until charge can be stopped by Linux and proven with a read-back.
