@@ -1,6 +1,6 @@
 # Phone test checklist: next session with the owner at the phone
 
-Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it.
+Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 and 5 ran later that day; the results are in step 5.
 
 > **A failed install can lose phone data.** The owner decided that no `userdata` backup is needed, so none will be made. If an upgrade or flash leaves the phone unbootable, the full repair is to flash `userdata`, which erases everything on it. **Return to stock Android is not verified.** The saved TWRP image restores `recovery` only, not data and not Android.
 
@@ -119,7 +119,7 @@ fastboot reboot recovery
 
 ## 4. Touch probe and bus speed, start A: divider unchanged
 
-**OWNER OK: this powers the touch chip.** `[unverified]`: this bundle has never run on the phone. It fits kernel package `7.3.3-r7` only and installs nothing.
+**OWNER OK: this powers the touch chip.** `[used]` once, 2026-12-28. The bundle fits kernel package `7.3.3-r7` only and installs nothing.
 
 Do this right after step 3, with the shell off. The first line is for the PC, in `$S`.
 
@@ -142,7 +142,7 @@ Save the full output on the PC, good or bad.
 
 ## 5. Touch probe and bus speed, start B: divider set
 
-**OWNER OK.** `[unverified]`. Do step 3 first, then copy the bundle again: `/tmp` and `/run` are empty after a restart. Use the same commands as step 4 with **one change**:
+**OWNER OK.** `[used]` once, 2026-12-28; result below. Do step 3 first, then copy the bundle again: `/tmp` and `/run` are empty after a restart. Use the same commands as step 4 with **one change**:
 
 ```sh
 sh clock.sh apply           # instead of: sh clock.sh time
@@ -151,6 +151,19 @@ sh clock.sh apply           # instead of: sh clock.sh time
 - **Expected:** `CLOCK_DIV is now 0004`, then `PASS: recording`. In `show`, the transfers say `div 0004` and take longer than in start A.
 - **Stop when:** `CLOCK_DIV does not keep the value`, or any other `STOP`. Do not probe then.
 - **Rollback:** step 3.
+
+### Result, 2026-12-28 (one start each)
+
+| | Start A | Start B |
+| --- | --- | --- |
+| `CLOCK_DIV` | `0000` | `0004` |
+| Chip ID `54 52` | 5 of 10, refused | 6 of 6, accepted |
+| Single-byte ID reads | 51–284 µs | 123–365 µs |
+| `bb w1 r22` | Not reached | 817 µs |
+| Packets read four ways | Not reached | 4 of 4 agree |
+| Two taps | Not reached | 2 presses, 2 releases, in range |
+
+**Cause confirmed for this start.** Not tested: more starts, a recorded drag, corners, two fingers, the lower part. Details and limits: TOUCHSCREEN.md section 10, "Supervised R7 result".
 
 ### Read the real bus speed
 
@@ -174,7 +187,7 @@ sh clock.sh apply           # instead of: sh clock.sh time
 
 ### Touch test
 
-Only in a start whose probe ended with `PASS`. `[unverified]` with this bundle.
+Only in a start whose probe ended with `PASS`. **Only partly done:** packet comparison and two taps, recorded with `evtest`; `try.sh test` was not run.
 
 ```sh
 echo 4 > /sys/module/edt_ft5x06/parameters/ft3518_trace
@@ -189,38 +202,50 @@ Tap three times, tap the corners, use two fingers once, then drag one finger slo
 - **Stop when:** bytes are doubled, `malformed` lines appear, a contact does not end, or a position is out of range. Keep the log.
 - **Rollback:** step 3.
 
-## 6. R8: PENDING
+## 6. R8: BUILT AND HOST-VERIFIED; NOT RUN ON THE PHONE
 
-**Do not run this step yet.** On 2026-12-28 at 11:38 the R8 build was still running on build-host.example.invalid (`~/nord2-work/denniz-pipeline-r8`), with no artifact. R8 sets `clock-div = <1>` for the touch bus. That change is in the device tree inside the kernel, so **R8 needs a flash of `recovery`** as well as the package upgrade.
+**Nothing in this section has been done to the phone yet.** R8 sets `clock-div = <1>` for the touch bus. That change is in the device tree inside the kernel, so **R8 needs a flash of `recovery`** as well as the package upgrade. Package installation and recovery flash are separate owner approvals.
 
-All of these must be true first:
+- [x] Start B showed a slow enough bus **and** a good chip ID (section 5 result).
+- [x] Build finished and `make verify` passes.
+- [x] `make test` passes: 111 run, 8 skipped on 2026-12-28.
+- [x] R7-to-R8 package directory exists with checksums, and upgrade and rollback passed in QEMU.
+- [ ] Owner agreed to install the packages and flash `recovery` (separate approvals).
 
-- [ ] Start B showed a slow enough bus **and** a good chip ID.
-- [ ] The build is finished, `make verify BUILD=<id>` passes, and its ID and hashes are written down here.
-- [ ] `make test` passes. It fails now: `test_only_intended_differences` in `tests/test_touch.py` does not know the new `clock-div`.
-- [ ] A package directory for R7 to R8 exists with checksums, and its upgrade and rollback ran once in QEMU (AGENTS.md).
-- [ ] The owner agreed to flash `recovery`.
+| R8 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID` |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r8/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (not the phone's boot image; use 6b) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r8/upgrade-from-r7` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `linux-oneplus-denniz-7.3.3-r8.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `oneplus-denniz-mobile-0.1-r2.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
 
-Planned order. **Everything here is `[unverified]`**; `<...>` is not known yet.
+QEMU upgrade/rollback log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r8/vm-upgrade-r7r8/upgrade-test.log`. It shows the dry run selecting exactly the two packages above; `/boot/boot.img` changing from `5635edd9…` to `d1fb5a0e…`; a clean boot with R8 installed and touch unloaded; rollback restoring `7.3.3-r7` and `0.1-r1` with `/boot/boot.img` back at `5635edd9…`; and a clean R7 boot.
+
+R8 packages are signed with a new build key (`builder@local-example.rsa.pub`). The upgrade directory includes that public key; copy it to `/etc/apk/keys` before upgrading. The R7 rollback packages are signed with the old key already in the R7 root filesystem. QEMU checked the R8 image boot, the R7-to-R8 upgrade, an R8 boot, rollback to R7 and another R7 boot. QEMU used a plain Linux 7.3.3 kernel with the R8 root filesystem; it does not prove the phone boot image or touch hardware.
 
 ### 6a. Install the packages
 
 **OWNER OK.** Copy the directory to `/root/nord2-example-23` as in step 2, check its hashes, then as root:
 
 ```sh
+install -m 644 /root/nord2-example-23/builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub
 U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-23/upgrade linux-oneplus-denniz oneplus-denniz-mobile"
 $U -s | tail -5
-$U
+$U                         # answer Y; in a script use: echo y | $U
 sync
 install -m 644 /boot/boot.img /tmp/nord2-example-24.img
 ```
 
 - **Expected:** exactly two packages, `7.3.3-r8` and `0.1-r2`.
 - **Stop when:** any other package count, or an apk error.
-- **Rollback:** `/root/nord2-example-22` must still be on the phone.
+- **Rollback:** `/root/nord2-example-22` must still be on the phone. The old packages are also in `/root/nord2-example-23/rollback` if needed.
   ```sh
   cp /etc/apk/world /root/nord2-example-36
-  apk add --repositories-file /dev/null -X /root/nord2-example-22/upgrade linux-oneplus-denniz=7.3.3-r7 oneplus-denniz-mobile=0.1-r1
+  echo y | apk add --repositories-file /dev/null -X /root/nord2-example-22/upgrade linux-oneplus-denniz=7.3.3-r7 oneplus-denniz-mobile=0.1-r1
   cp /root/nord2-example-36 /etc/apk/world
   ```
 
@@ -279,9 +304,9 @@ sudo denniz-touch test
 - **The phone's present state is taken from notes**, not read. Step 1 settles it.
 - **The login name is not in the repo.**
 - **The bus speed on R8 cannot be measured with the present bundle.** `try.sh` accepts only `7.3.3-r7`, and the timing module refuses unless the device tree says `clock-div = 5`. TOUCHSCREEN.md asks for a new timing check on R8, so a changed module is needed.
-- **R8 has no hashes, package directory, QEMU run or tested rollback yet.**
+- **R8 has not been installed or flashed on the phone.** Its host build, QEMU image boot, R7-to-R8 upgrade and R8-to-R7 rollback passed.
 - **Whether the phone's `/boot/boot.img` keeps its partition UUIDs after an upgrade** has not been checked. 6b tests it before any flash.
-- **The package rollback to R6 ran only in QEMU.** The rollback from R8 has not run anywhere.
+- **Package rollback has only run in QEMU:** R6-to-R7 and R7-to-R8 upgrades and rollbacks, not on the phone.
 - **No way back to stock Android is verified, and there is no backup of the present `userdata`.**
 
 ## Last resort: the phone does not start any more

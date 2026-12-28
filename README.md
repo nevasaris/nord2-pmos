@@ -10,7 +10,7 @@ Target: unlocked DN2103 (`denniz`) on the tested OxygenOS 11 A.20 bootloader. Th
 
 ## Experimental mobile image (R6)
 
-[R6-MOBILE.md](R6-MOBILE.md) describes a separate image with touch, a mobile shell on the Mali-G77 and audio over Bluetooth or USB. It uses only the upper 70% of this handset's damaged panel. It has not run on the phone, and it has its own build directory and outputs.
+[R6-MOBILE.md](R6-MOBILE.md) describes a separate image with touch, a mobile shell on the Mali-G77 and audio over Bluetooth or USB. It uses only the upper 70% of this handset's damaged panel. It runs on the phone, since upgraded to [R7](R7-MOBILE.md); touch is not usable there yet. It has its own build directory and outputs.
 
 ## Build on `build-host.example.invalid`
 

@@ -1,8 +1,10 @@
 # Touchscreen on the OnePlus Nord 2 5G (DN2103, denniz)
 
-Offline research, 2026-12-27, updated the same day with one unprivileged reading from the phone and a finished kernel build. **Nothing has been flashed, and the chip has never been powered by Linux.** No private backup was opened.
+Offline research, 2026-12-27, updated the same day with one unprivileged reading from the phone and a finished kernel build. At that time nothing had been flashed and Linux had never powered the chip. No private backup was opened.
 
 > **Update, 2026-12-28:** the device-tree change is now packaged in kernel r6, for the experimental image in [R6-MOBILE.md](R6-MOBILE.md). There the module is blocked by default, and `denniz-touch` performs step 3 of this plan. R6 now runs on the phone; section 8 has the first live result, and everything before it was written earlier. The r4 packaging note in step 5 no longer applies: r6 carries the r5 thermal driver.
+>
+> **Later update, 2026-12-28:** the supervised R7 trial confirmed the bus-clock cause in one start with the divider set, and R8 is built, packaged and host-verified. R8 is **not yet installed or flashed on the phone**. See section 10 and [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 6.
 
 ## Summary
 
@@ -451,7 +453,7 @@ Send the FT3518 board node upstream only when a proper denniz device tree exists
 
 ## 8. First live result and the packet fix (2026-12-28)
 
-**The chip is an FT3518** (`0x54 0x52`), confirmed on the second supervised boot. The first boot returned `0x00 0x01`; the cause is unknown. **Touch did not work in Phosh:** taps produced presses and releases in the same frame, X up to 3999, and Y jumping between 0, 255 and 257.
+**The chip is an FT3518** (`0x54 0x52`), confirmed on the second supervised boot. The first boot returned `0x00 0x01`; the bus speed explains it (section 10). **Touch did not work in Phosh:** taps produced presses and releases in the same frame, X up to 3999, and Y jumping between 0, 255 and 257.
 
 **Update, same day: solved with single-register reads.** The test module below worked on the phone with `ft3518_chunk=1`; bursts stayed corrupt. R7 has this built in for this board: [R7-MOBILE.md](R7-MOBILE.md). **Some starts still fail earlier, at the chip ID: see section 9.** The rest of this section is from before that test.
 
@@ -461,7 +463,7 @@ Send the FT3518 board node upstream only when a proper denniz device tree exists
 
 So the statement in section 3.1 that the layout matches is not enough: the register map may be right, but this way of reading it fails here.
 
-**Likely cause found later: the bus runs about five times too fast, see section 10.** When this was written: Both the chip and the I2C controller are possible. Eight is also the size of the controller's buffer, which may be a coincidence. OnePlus' bus driver uses nearly the same transfer sequence, so the sources do not decide it.
+**Cause found later: the bus runs too fast, see section 10.** When this was written: Both the chip and the I2C controller are possible. Eight is also the size of the controller's buffer, which may be a coincidence. OnePlus' bus driver uses nearly the same transfer sequence, so the sources do not decide it.
 
 | | Generic driver | OnePlus driver |
 | --- | --- | --- |
@@ -614,11 +616,11 @@ Before every start: phone cool, SSH works, shell off, touch autostart off.
 
 **Never try again without a restart, and do not unload the driver.** Stop at 60 °C SoC, 42 °C battery, a changed picture or a lost SSH session.
 
-**After five good starts:** build the packages `7.3.3-r8` and `0.1-r2`, run the upgrade once in QEMU, and install them like R7, without flashing. Then one `probe` and two `load` in three different boots before `denniz-touch enable`. The packages are **not built yet**.
+**After five good starts:** the next packages are `7.3.3-r8` and `0.1-r2`. They are built and host-verified (section 10); the upgrade was tested in QEMU. They are not yet installed on the phone. Then one `probe` and two `load` in three different boots before `denniz-touch enable`.
 
 ## 10. Why reads are wrong without an error (2026-12-28)
 
-**Most likely the touch bus runs at about 1950 kHz instead of 400 kHz.** The FT3518 then has too little time to load each byte and sends its last loaded byte again. The bus sees nothing wrong. The wrong setting is proven from source and computed with the driver's own code; **the real speed on the phone has not been measured.**
+**The touch bus runs too fast in R7: by calculation about 1950 kHz instead of 400 kHz.** Setting the divider gave right IDs and packets in one supervised start; see "Supervised R7 result" below. The FT3518 then has too little time to load each byte and sends its last loaded byte again. The bus sees nothing wrong. The wrong setting is proven from source and computed with the driver's own code; **the exact speed on the phone has not been measured,** but one read was too fast for 400 kHz.
 
 ### The clock divider
 
@@ -645,7 +647,7 @@ Before every start: phone cool, SSH works, shell off, touch autostart off.
 
 So the earlier values of `0xa6`, `0xa8` and `0xe3` are not reliable either.
 
-### Possible causes, most likely first
+### Possible causes, as listed before the trial
 
 | | Cause | Would be wrong if |
 | --- | --- | --- |
@@ -711,14 +713,27 @@ With someone at the phone, use two fresh starts and the stop limits above. Copy 
 
 ### Supervised R7 result
 
-- At `0000`, only 5 of 10 IDs were correct. The fastest single-byte read completed in 51 µs, too short for a 400 kHz combined read.
-- At `0004`, all six IDs were `54 52`; the fastest ID read took 123 µs and the 22-byte read took 817 µs. These are elapsed driver times, not direct SCL measurements.
-- Four traced packets agreed across single-byte, chunked and burst reads. Two further physical taps produced two presses and two releases in Linux, in range. There were no idle interrupts in the three-second check.
-- The phone was restarted back into normal R7; both modules were absent and touch autostart remained off. Nothing was flashed.
+Two fresh starts on 2026-12-28, one probe each, same modules. Raw output: `tests/touch/trial-r7-clock.txt`. Times are elapsed driver times including overhead, **not direct SCL measurements**.
+
+| | Start A | Start B |
+| --- | --- | --- |
+| `CLOCK_DIV` readback | `0000` | `0004` |
+| Chip ID | 5 of 10 reads `54 52`; the others `0b 01` (4) and `0b 52` (1). Refused, `VTP` off | 6 of 6 reads `54 52`. Accepted |
+| `a3 w1 r1` | 110–279 µs (10 reads) | 161–363 µs (6 reads) |
+| `9f w1 r1` | **51**–284 µs (10 reads) | 123–365 µs (6 reads) |
+| `bb w1 r22` | Not reached | 817 µs (1 read) |
+| Interrupts in 3 s without touch | Not reached | 0 |
+
+- **Speed:** 51 µs in start A is too short for this read at 400 kHz (at least 90 µs). In start B every time is above its 400 kHz limit. Most single reads overlap between the starts, so they do not give an exact speed.
+- **Packets, start B:** four packets from the first taps, each read four ways (singly, by 8, 15 and 63 bytes at once). All bytes agree where the reads overlap. Start A gave no packets; the doubled bytes are from earlier starts.
+- **Events, start B:** two taps gave two contacts, each with one press and one release about 0.15 s later, at (590, 796) and (562, 815). An earlier capture ended without any event.
+- Afterwards the phone was restarted into normal R7: both modules absent, touch autostart off. Nothing was flashed.
+
+**Cause 1 is confirmed for this start,** by the criteria set before the test. **Limits:** one start per setting, and good IDs had also appeared by chance before the change. Not tested: repeated starts at `0004`, a recorded drag, two fingers, corners, the lower screen part, longer use, and R8 on the phone.
 
 ### Permanent fix (R8)
 
-`denniz-touch.patch` sets `clock-div = <1>` for `i2c0` only, so mainline computes the divider and timings together. The driver computes about 403 kHz in the offline test. The changed device tree requires a new `boot.img`, `make verify`, and separate approval to flash `recovery`. Recheck transfer timings, consistent IDs and real touch events on the resulting phone boot before enabling autostart.
+`denniz-touch.patch` sets `clock-div = <1>` for `i2c0` only, so mainline computes the divider and timings together. The driver computes about 403 kHz in the offline test. The changed device tree requires a new `boot.img`, `make verify`, and separate approval to flash `recovery`. The R8 build finished and passed `make verify`; its boot image contains the corrected Denniz DTB. The R7-to-R8 upgrade and R8-to-R7 rollback passed in QEMU. The R8 package signing key differs from R7's, so its public key is included in the upgrade bundle and must be copied to `/etc/apk/keys` before the upgrade. See [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 6 for the build ID, hashes, R8 boot-image check and phone steps. Recheck transfer timings, consistent IDs and real touch events on the resulting phone boot before enabling autostart.
 
 [opk]: https://github.com/OnePlusOSS/android_kernel_oneplus_mt6893/tree/LOCAL-ARTIFACT-DIGEST
 [opm]: https://github.com/OnePlusOSS/android_vendor_mediatek_kernel_modules_mt6893/tree/LOCAL-ARTIFACT-DIGEST

@@ -1,0 +1,115 @@
+# Raw excerpt of the supervised R7 trial on the DN2103, 2026-12-28, 09:08-09:14 UTC, bundle touch-i2c-low. Two starts, one probe each.
+# Lines are as printed; repeated and unrelated lines are left out. "w1 r1" lines: register, bytes written and read, elapsed driver time, CLOCK_DIV, result.
+
+# Start A: clock.sh time, try.sh probe, clock.sh show
+[   56.793413] denniz_i2c0_diag: source clock 124800000 Hz, clock-div 5 in the device tree
+[   56.793630] denniz_i2c0_diag: CLOCK_DIV 0000
+[   56.793722] denniz_i2c0_diag: HTIMING 001b
+[   56.793782] denniz_i2c0_diag: LTIMING 0023
+[   56.793840] denniz_i2c0_diag: EXT_CONF 1201
+[   56.793900] denniz_i2c0_diag: SDA_TIMING 000a
+[   56.793960] denniz_i2c0_diag: HS 8000
+[   56.794014] denniz_i2c0_diag: bus speed 390000 Hz if divided by 5, 1950000 Hz if not
+[   56.794113] denniz_i2c0_diag: CLOCK_DIV is now 0000
+[   87.014369] edt_ft5x06 0-0038: ft3518 id after reset, read 1: 54 52, error 0
+[   87.118319] edt_ft5x06 0-0038: ft3518 id after reset, read 2: 0b 52, error 0
+[   87.222376] edt_ft5x06 0-0038: ft3518 id after reset, read 3: 0b 01, error 0
+[   87.326354] edt_ft5x06 0-0038: ft3518 id after reset, read 4: 54 52, error 0
+[   87.430396] edt_ft5x06 0-0038: ft3518 id after reset, read 5: 54 52, error 0
+[   87.534398] edt_ft5x06 0-0038: ft3518 id after reset, read 6: 0b 01, error 0
+[   87.638301] edt_ft5x06 0-0038: ft3518 id after reset, read 7: 0b 01, error 0
+[   87.742392] edt_ft5x06 0-0038: ft3518 id after reset, read 8: 54 52, error 0
+[   87.846006] edt_ft5x06 0-0038: ft3518 id after reset, read 9: 54 52, error 0
+[   87.949886] edt_ft5x06 0-0038: ft3518 id after reset, read 10: 0b 01, error 0
+[   87.955560] edt_ft5x06 0-0038: ft3518 id after reset: not confirmed, touch stays off
+STOP: touch driver state: unbound. Restart the phone through fastboot (R7-MOBILE.md) before another try
+a3 w1 r1 279us div 0000 = 2
+9f w1 r1 283us div 0000 = 2
+a3 w1 r1 256us div 0000 = 2
+9f w1 r1 284us div 0000 = 2
+a3 w1 r1 254us div 0000 = 2
+9f w1 r1 282us div 0000 = 2
+a3 w1 r1 253us div 0000 = 2
+9f w1 r1 282us div 0000 = 2
+a3 w1 r1 239us div 0000 = 2
+9f w1 r1 249us div 0000 = 2
+a3 w1 r1 279us div 0000 = 2
+9f w1 r1 284us div 0000 = 2
+a3 w1 r1 224us div 0000 = 2
+9f w1 r1 282us div 0000 = 2
+a3 w1 r1 253us div 0000 = 2
+9f w1 r1 284us div 0000 = 2
+a3 w1 r1 110us div 0000 = 2
+9f w1 r1 91us div 0000 = 2
+a3 w1 r1 131us div 0000 = 2
+9f w1 r1 51us div 0000 = 2
+
+# Start B: clock.sh apply, try.sh probe, clock.sh show
+[   48.887563] denniz_i2c0_diag: source clock 124800000 Hz, clock-div 5 in the device tree
+[   48.887725] denniz_i2c0_diag: CLOCK_DIV 0000
+[   48.887787] denniz_i2c0_diag: HTIMING 001b
+[   48.887845] denniz_i2c0_diag: LTIMING 0023
+[   48.887903] denniz_i2c0_diag: EXT_CONF 1201
+[   48.887961] denniz_i2c0_diag: SDA_TIMING 000a
+[   48.888022] denniz_i2c0_diag: HS 8000
+[   48.888076] denniz_i2c0_diag: bus speed 390000 Hz if divided by 5, 1950000 Hz if not
+[   48.888175] denniz_i2c0_diag: CLOCK_DIV is now 0004
+[   79.942243] edt_ft5x06 0-0038: ft3518 id after reset, read 1: 54 52, error 0
+[   80.046676] edt_ft5x06 0-0038: ft3518 id after reset, read 2: 54 52, error 0
+[   80.150660] edt_ft5x06 0-0038: ft3518 id after reset, read 3: 54 52, error 0
+[   80.153190] edt_ft5x06 0-0038: ft3518 id before use, read 1: 54 52, error 0
+[   80.254772] edt_ft5x06 0-0038: ft3518 id before use, read 2: 54 52, error 0
+[   80.358646] edt_ft5x06 0-0038: ft3518 id before use, read 3: 54 52, error 0
+interrupts in 3 s, without touching: 0
+PASS: good starts of this driver: 1. Next: denniz-touch test
+a3 w1 r1 175us div 0004 = 2
+9f w1 r1 123us div 0004 = 2
+a3 w1 r1 326us div 0004 = 2
+9f w1 r1 364us div 0004 = 2
+a3 w1 r1 363us div 0004 = 2
+9f w1 r1 365us div 0004 = 2
+bb w1 r22 817us div 0004 = 2
+a6 w1 r2 383us div 0004 = 2
+a8 w1 r1 181us div 0004 = 2
+00 w1 r1 163us div 0004 = 2
+80 w1 r1 161us div 0004 = 2
+92 w1 r1 161us div 0004 = 2
+93 w1 r1 161us div 0004 = 2
+a3 w1 r1 161us div 0004 = 2
+9f w1 r1 161us div 0004 = 2
+a3 w1 r1 338us div 0004 = 2
+9f w1 r1 363us div 0004 = 2
+a3 w1 r1 363us div 0004 = 2
+9f w1 r1 364us div 0004 = 2
+
+# Start B: ft3518_trace=4, first taps. The evtest running then recorded no event.
+[  161.291561] edt_ft5x06 0-0038: ft3518 00+20 by 1: 00 00 01 02 06 02 f7 24 0d ff ff ff ff ff ff ff ff ff ff ff
+[  161.294567] edt_ft5x06 0-0038: ft3518 00+24 by 8: 00 00 01 02 06 02 f7 24 0d ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+[  161.300388] edt_ft5x06 0-0038: ft3518 01+15 at once: 00 01 02 06 02 f7 24 0d ff ff ff ff ff ff ff
+[  161.306204] edt_ft5x06 0-0038: ft3518 00+63 at once: 00 00 01 02 06 02 f7 24 0d ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+[  161.336914] edt_ft5x06 0-0038: ft3518 00+20 by 1: 00 00 01 82 06 02 f7 24 0d ff ff ff ff ff ff ff ff ff ff ff
+[  161.342636] edt_ft5x06 0-0038: ft3518 00+24 by 8: 00 00 01 82 06 02 f7 24 0d ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+[  161.348359] edt_ft5x06 0-0038: ft3518 01+15 at once: 00 01 82 06 02 f7 24 0d ff ff ff ff ff ff ff
+[  161.354128] edt_ft5x06 0-0038: ft3518 00+63 at once: 00 00 01 82 06 02 f7 24 0d ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+[  161.386029] edt_ft5x06 0-0038: ft3518 00+20 by 1: 00 00 00 42 06 02 f7 20 00 ff ff ff ff ff ff ff ff ff ff ff
+[  161.392399] edt_ft5x06 0-0038: ft3518 00+24 by 8: 00 00 00 42 06 02 f7 20 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+[  161.398816] edt_ft5x06 0-0038: ft3518 01+15 at once: 00 00 42 06 02 f7 20 00 ff ff ff ff ff ff ff
+[  161.405210] edt_ft5x06 0-0038: ft3518 00+63 at once: 00 00 00 42 06 02 f7 20 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+[  161.498180] edt_ft5x06 0-0038: ft3518 00+20 by 1: 00 00 01 02 3b 03 66 f4 0b ff ff ff ff ff ff ff ff ff ff ff
+[  161.504613] edt_ft5x06 0-0038: ft3518 00+24 by 8: 00 00 01 02 3b 03 66 f4 0b ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+[  161.511076] edt_ft5x06 0-0038: ft3518 01+15 at once: 00 01 02 3b 03 66 f4 0b ff ff ff ff ff ff ff
+[  161.517521] edt_ft5x06 0-0038: ft3518 00+63 at once: 00 00 01 02 3b 03 66 f4 0b ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+
+# Start B: second evtest, two taps (filtered: tracking ID, position, BTN_TOUCH)
+Event: time 1798228555.900078, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 4
+Event: time 1798228555.900078, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 590
+Event: time 1798228555.900078, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 796
+Event: time 1798228555.900078, type 1 (EV_KEY), code 330 (BTN_TOUCH), value 1
+Event: time 1798228556.052519, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+Event: time 1798228556.052519, type 1 (EV_KEY), code 330 (BTN_TOUCH), value 0
+Event: time 1798228556.445771, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value 5
+Event: time 1798228556.445771, type 3 (EV_ABS), code 53 (ABS_MT_POSITION_X), value 562
+Event: time 1798228556.445771, type 3 (EV_ABS), code 54 (ABS_MT_POSITION_Y), value 815
+Event: time 1798228556.445771, type 1 (EV_KEY), code 330 (BTN_TOUCH), value 1
+Event: time 1798228556.599926, type 3 (EV_ABS), code 57 (ABS_MT_TRACKING_ID), value -1
+Event: time 1798228556.599926, type 1 (EV_KEY), code 330 (BTN_TOUCH), value 0

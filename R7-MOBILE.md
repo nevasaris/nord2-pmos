@@ -1,6 +1,6 @@
 # R7: R6 with working touch, for the OnePlus Nord 2 5G (DN2103)
 
-**Status: installed on the phone on 2026-12-28 with the two packages; it starts cleanly. Touch is not usable yet:** the first supervised probe read chip ID `0x00 0x01` instead of `0x54 0x52`. Both autostarts are off. **Do not run `load` or `enable` with this version.** The likely cause, a touch bus that runs too fast, and the next test are in [TOUCHSCREEN.md](TOUCHSCREEN.md) section 10.
+**Status: installed on the phone on 2026-12-28 with the two packages; it starts cleanly. Touch is not usable yet:** the first supervised probe read chip ID `0x00 0x01` instead of `0x54 0x52`. Both autostarts are off. **Do not run `load` or `enable` with this version.** The cause is a touch bus that runs too fast. A temporary fix worked in one supervised start; R7 itself does not contain it. See [TOUCHSCREEN.md](TOUCHSCREEN.md) section 10.
 
 **R6 is upgraded with two packages; do not reflash.** That keeps all data and does not touch `recovery`. [R6-MOBILE.md](R6-MOBILE.md) still describes everything not mentioned here.
 
@@ -108,8 +108,8 @@ Only for a phone without a working R6. **It replaces `userdata`: all data on the
 
 ## Not proven
 
-- Touch with R7. The likely reason for the wrong chip IDs is in TOUCHSCREEN.md section 10; it is not confirmed on the phone.
-- Why burst reads fail: probably the same reason. Two or more fingers were not tested live.
+- Touch with R7 as installed. With the bus divider set by a test module, chip IDs, burst reads and two taps were right in one start (TOUCHSCREEN.md section 10). Repeated starts were not tested.
+- Two or more fingers were not tested live.
 - GPU sessions longer than 60 s, and heat under longer load. Do not leave it unattended.
 - All audio on the phone. PipeWire and WirePlumber are installed as in R6; the internal speaker and microphone are unsupported.
 
