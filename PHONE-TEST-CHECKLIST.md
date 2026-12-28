@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R9: step 7.**
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R9: step 7. R10 is built and verified offline only: step 8.**
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -482,6 +482,201 @@ sudo denniz-touch load; sudo denniz-ui status
    ```sh
    sha256sum r8-boot.img                # LOCAL-ARTIFACT-DIGEST
    fastboot flash recovery r8-boot.img
+   fastboot reboot recovery
+   ```
+
+## 8. R10: BUILT AND VERIFIED OFFLINE, NOT INSTALLED
+
+**The phone was not contacted and still runs R9.** Nothing was installed or flashed. R10 is the kernel package `linux-oneplus-denniz-7.3.3-r11` plus a new recovery image. `oneplus-denniz-mobile` stays `0.1-r3` and is not in the upgrade bundle.
+
+R10 contains the R9 display fixes and touch `clock-div = <1>` unchanged, the CPU idle-injection cooling (8 `thermal-idle` devices, 10 ms idle, mapped to the existing 75 °C and 95 °C CPU passive trips; 115 °C hot trips and 117 °C LVTS reset unchanged), and the limiting-only MP2650 control (`mp2650-charger`: only `auto` and `inhibit-charge`; probe only reads `0x08`). No GPU cooling and no automatic charge or temperature protection are added.
+
+| R10 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, commit `REWRITTEN-COMMIT`, no local changes |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r10/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; use 8b) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r10/upgrade-from-r9` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `linux-oneplus-denniz-7.3.3-r11.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Signing key | same as R8/R9: `builder@local-example.rsa.pub`, `3a45738c…` (proved equal to R9's) |
+| Kernel `Image` inside, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| **Way back:** what `recovery` holds now | the R9 phone image: `~/nord2-work/denniz-r9-session.example/r9-boot.img` on the PC, `LOCAL-ARTIFACT-DIGEST` |
+
+Checked on the PC, 2026-12-28:
+
+| Check | Result |
+| --- | --- |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | Pass |
+| `make test` | 126 run, 118 pass, 8 skipped for missing kernel files |
+| Device tree and machine code in the built kernel | `clock-div = <1>`; both R9 display changes present (connector type 16, FIFO table and messages); 8 `thermal-idle` nodes with maps `0 75` and `75 100`; `charger@5c` = `mps,mp2650` under `i2c11`; 30/30 script checks, log `build-host.example.invalid:~/nord2-work/denniz-pipeline-r10/check/check.log` |
+| Kernel config | `CONFIG_POWERCAP=y`, `CONFIG_IDLE_INJECT=y`, `CONFIG_CPU_IDLE_THERMAL=y`, `CONFIG_CHARGER_MP2650=y`; MCUPM CPUFreq still off |
+| Kernel warnings | 924 compiler and 185 DT warnings, same counts as R9 (all pre-existing) |
+| QEMU: R9, upgrade, R10 boot, rollback, R9 boot | Pass. Exactly one package; `/boot/boot.img` went from `48b537dd…` to `d420bafc…` and back to `48b537dd…`. The upgraded image passes `verify-recovery-image.py`, has kernel `1bb9537b…` and the same partition UUIDs. Touch driver module unchanged: `db23180b…` |
+
+QEMU log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r10/vm-upgrade-r9r10/upgrade-test.log`. In QEMU `denniz-touch` and `postmarketos-zram-swap` fail, because its kernel has no modules.
+
+**Not proven:**
+
+- Anything on the phone. QEMU used a plain Linux kernel with no modules; it proves package upgrade and rollback, not the phone boot image, DT, cooling, touch, display, GPU or charging.
+- CPU idle cooling on hardware: the eight `idle-cpu*` cooling devices, binding at 75/95 °C, actual slowdown, latency, and automatic thermal action.
+- Charging: the chip identity (`0x15 = 0x1D`) is still open; clearing `CHG_EN` alone may not stop current (vendor "do not charge" also sets suspend); if current stays positive that is a failed result, do not add the suspend bit. No automatic temperature or charge-ceiling policy; NTC remains disabled (`0x0A = 0x36`); registers other than `0x08` are untouched. USB left connected is still not safe unattended.
+- Rollback: packages passed in QEMU only, the `recovery` flash back is unrun on the phone. Long sessions, GPU and display are unchanged from R9 and not retested.
+
+### 8a. Install the packages
+
+**OWNER OK.** `[QEMU]`, phone part `[unverified]`. The stop limits at the top apply; for this section **stop at 60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel warning, any I2C or read-back error, unexpected reset, swelling/smell/hissing**. On heat or battery concern: do not write, unplug USB; do not rely on poweroff. Phone out of its case on a non-flammable surface, with a person present. Do step 1 first: expect `7.3.3-r9` and `0.1-r3`.
+
+```sh
+# on the PC
+export PHONE='<login>@172.16.42.1'
+S=$(mktemp -d "$HOME/denniz-r10-session.example"); cd "$S"
+rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r10/upgrade-from-r9/ r10/
+sha256sum r10/SHA256SUMS; (cd r10 && sha256sum -c SHA256SUMS)
+cp ~/nord2-work/denniz-r9-session.example/r9-boot.img . && sha256sum r9-boot.img
+chmod -R u+w r10             # the bundle's directories are read-only and tar would fail
+tar -C r10 -cf - . | ssh "$PHONE" 'mkdir /tmp/nord2-example-6 && tar -C /tmp/nord2-example-6 -xf -'
+# on the phone, as root (sudo -s)
+test ! -e /root/nord2-example-6 && cp -r /tmp/nord2-example-6 /root/nord2-example-6
+cd /root/nord2-example-6 && sha256sum -c SHA256SUMS
+cmp builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY OK
+sha256sum /boot/boot.img
+denniz-ui stop; denniz-ui renderer software
+U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-6/upgrade linux-oneplus-denniz"
+$U -s | tail -5
+$U                         # answer Y
+sync
+apk info -v 2>/dev/null | grep denniz
+sha256sum "$(modinfo -n edt_ft5x06)"
+install -m 644 /boot/boot.img /tmp/nord2-example-7.img
+```
+
+- **Expected:** `SHA256SUMS` as in the table, `OK` for every file, `KEY OK`, and `/boot/boot.img` is `8e603c66…` before the upgrade. The simulation lists **exactly one** package: `(1/1) Upgrading linux-oneplus-denniz (7.3.3-r9 -> 7.3.3-r11)`. Afterwards `7.3.3-r11` and `0.1-r3`; touch driver `LOCAL-ARTIFACT-DIGEST`. Many "no longer available" lines are harmless.
+- **Stop when:** a hash differs, `KEY OK` is missing, any other package count, or an apk error. **Do not restart** before that is understood.
+- **Rollback:** 8e.
+
+### 8b. Check the boot image on the PC
+
+No restart between 8a and 8c. The commands are those of 7b with new names.
+
+```sh
+# on the PC, in $S
+scp "$PHONE:/tmp/nord2-example-7.img" r10-boot.img
+ssh "$PHONE" sha256sum /tmp/nord2-example-7.img; sha256sum r10-boot.img
+python3 ./verify-recovery-image.py r10-boot.img
+ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
+ids r10-boot.img > new.ids; ids r9-boot.img > old.ids
+test -s new.ids && cmp new.ids old.ids && echo SAME
+unpack_bootimg --boot_img r10-boot.img --out unpacked >/dev/null
+gzip -dc unpacked/kernel | sha256sum
+```
+
+- **Expected:** equal hashes, `PASS`, `SAME`, and kernel `1bb9537b…` from the table. The hash of `r10-boot.img` itself is not known beforehand; write it down.
+- **Stop when:** any of the four is missing. Do not flash; do 8e.
+
+### 8c. Flash `recovery`, then the read-only checks
+
+**OWNER OK, separately.** Enter fastboot and check the device with the first four commands of step 3, then:
+
+```sh
+fastboot getvar partition-size:recovery     # 8000000, with or without 0x
+fastboot flash recovery r10-boot.img
+fastboot reboot recovery
+```
+
+After SSH is back, wait a minute, then read only:
+
+```sh
+# on the phone
+uname -r; uname -v
+sudo dmesg | grep denniz-lkfb
+ls /sys/class/drm
+sudo denniz-touch load; sudo denniz-ui status
+for c in /sys/class/thermal/cooling_device*; do
+    printf '%s type=' "$c"; cat "$c/type"
+    printf 'max='; cat "$c/max_state"; printf 'cur='; cat "$c/cur_state"
+done
+for z in /sys/class/thermal/thermal_zone*; do
+    printf '%s %s ' "$z" "$(cat "$z/type")"; cat "$z/temp"
+done
+```
+
+- **Expected:** `OKAY` twice; `7.3.3-oneplus-denniz` with `#1 SMP PREEMPT Mon Dec 28 17:01:00 UTC 2026`; `denniz-lkfb: right half FIFO levels copied from the left half`; `card0-DSI-1`; touch loaded, 7 controllers armed, shell inactive; eight `idle-cpu*` cooling devices with max 100 and cur 0 while cool; 17 plausible zones. `FIFO levels left alone` is not dangerous: keep the log and do not run the GPU test. If touch is refused, do not retry in the same start: `sudo denniz-touch disable`, then 8e.
+- **Stop when:** a fastboot error, second device, other product or size, no SSH after 3 minutes, a wrong or dark picture, fewer than 8 cooling devices, fewer than 7 controllers, or any warning. Then 8e.
+- **Rollback:** 8e.
+
+### 8d. Charging read-only probe, then one write and restore
+
+Only after 8c passes and temperatures are below the limits. First the read-only probe, **no writes**:
+
+```sh
+# on the phone
+ls /sys/class/power_supply/
+C=/sys/class/power_supply/mp2650-charger
+G=/sys/class/power_supply/bq28z610-0    # or the visible gauge name
+readlink -f /sys/bus/i2c/devices/6-005c/driver
+cat "$C/charge_behaviour"
+cat "$G/status" "$G/current_now" "$G/voltage_now" "$G/temp"
+for r in 08 09 0a 04 15; do
+    printf 'reg %s: ' "$r"
+    sudo i2ctransfer -f -y 6 w1@0x5c "0x$r" r1
+done
+dmesg | grep -i mp2650
+```
+
+- **Pass:** `mp2650-charger` exists, the driver is bound to `6-005c`, `charge_behaviour` reads `auto`, and probe logged `0x08=0x16 charging=enabled`. Baseline raw values should still be `0x09=0x4C`, `0x0A=0x36`, `0x15=0x1D` (record `0x04`). The gauge reports charging with positive current.
+- **Stop before any write** on a bus error, unexpected value, or temperature over 60 °C SoC / 42 °C battery.
+
+Then issue exactly one write, and read back:
+
+```sh
+echo inhibit-charge | sudo tee "$C/charge_behaviour"
+cat "$C/charge_behaviour"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+dmesg | tail -n 20
+```
+
+- **Pass:** `inhibit-charge`, register `0x08` reads `0x06` (bit 4 clear, all other bits unchanged from `0x16`), no read-back error. If the command fails, do not repeat: check `cat "$C/charge_behaviour"`, read `0x08` once, and unplug USB if unsure.
+
+Wait 30 to 60 s, then:
+
+```sh
+cat "$G/status" "$G/current_now"
+```
+
+- **Pass:** current zero or negative, not charging. If current stays positive or the gauge says charging, **fail**: restore and unplug, keep the values. Do not add the suspend bit.
+
+Restore, only while temperatures are below the limits:
+
+```sh
+echo auto | sudo tee "$C/charge_behaviour"
+cat "$C/charge_behaviour"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+cat "$G/status" "$G/current_now"
+```
+
+- **Pass:** `auto`, register `0x08` reads `0x16` again, no error in `dmesg`, and the gauge returns to charging. If the restore write or read-back fails, record the raw bytes and `dmesg`, unplug USB, and do not retry blindly. A pass proves only that Linux can stop and restore charging on this unit; it does not prove unattended safety.
+
+### 8e. Back to R9
+
+**OWNER OK.** Package part `[QEMU]`, flash `[unverified]`. If R10 does not start, flash the R9 recovery image first; the rootfs modules are replaced by the package rollback once SSH returns.
+
+1. On the phone, as root:
+   ```sh
+   denniz-ui stop
+   cp /etc/apk/world /root/nord2-example-29
+   echo y | apk add --repositories-file /dev/null -X /root/nord2-example-6/rollback linux-oneplus-denniz=7.3.3-r9 oneplus-denniz-mobile=0.1-r3
+   cp /root/nord2-example-29 /etc/apk/world
+   sync; sha256sum /boot/boot.img       # expected 8e603c66…, as before R10
+   ```
+   Rollback package hashes: `linux-oneplus-denniz-7.3.3-r9.apk` `218a913d…`, `oneplus-denniz-mobile-0.1-r3.apk` `cf3ee52a…`.
+2. Enter fastboot and check the device as in step 3; without SSH, use the power button and boot menu. On the PC, in `$S`:
+   ```sh
+   sha256sum r9-boot.img                # LOCAL-ARTIFACT-DIGEST
+   fastboot flash recovery r9-boot.img
    fastboot reboot recovery
    ```
 
