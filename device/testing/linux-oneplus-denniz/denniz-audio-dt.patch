@@ -1,0 +1,135 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -1474,20 +1474,6 @@
+ 		interrupts = <0x0f 0x01 0x0f 0x00>;
+ 		status = "okay";
+ 	};
+-	accdet: accdet {
+-		compatible = "mediatek,pmic-accdet";
+-		phandle = <0x1b8>;
+-		accdet-mic-vol = <0x05>;
+-		headset-mode-setting = <0x500 0x500 0x01 0x1f0 0x800 0x800 0x20 0x44 0x04 0x01 0x05 0x03 0x03 0x05 0x0e>;
+-		accdet-plugout-debounce = <0x01>;
+-		accdet-mic-mode = <0x02>;
+-		headset-three-key-threshold = <0x00 0x50 0xdc 0x190>;
+-		headset-three-key-threshold-CDD = <0x00 0x79 0xc0 0x258>;
+-		headset-four-key-threshold = <0x00 0x3a 0x79 0xc0 0x190>;
+-		eint_use_ext_res = <0x00>;
+-		status = "okay";
+-		et7480-i2c-handle = <0x1e2>;
+-	};
+ 	mt6359_gauge {
+ 		compatible = "mediatek,mt6359_gauge";
+ 		gauge_name = "gauge";
+@@ -2185,26 +2171,6 @@
+ 		regulator-boot-on;
+ 		phandle = <0x52>;
+ 	};
+-	sound: sound {
+-		compatible = "mediatek,mt6893-mt6359";
+-		model = "mt6893_mt6359";
+-		mediatek,platform = <0x282>;
+-		pinctrl-names = "default", "aud_clk_mosi_off", "aud_clk_mosi_on", "aud_dat_mosi_off", "aud_dat_mosi_on", "aud_dat_miso_off", "aud_dat_miso_on", "aud_gpio_i2s3_off", "aud_gpio_i2s3_on";
+-		pinctrl-0 = <0xdc>;
+-		pinctrl-1 = <0xc7>;
+-		pinctrl-2 = <0xc8>;
+-		pinctrl-3 = <0xc9>;
+-		pinctrl-4 = <0xca>;
+-		pinctrl-5 = <0xcb>;
+-		pinctrl-6 = <0xcc>;
+-		pinctrl-7 = <0xdb>;
+-		pinctrl-8 = <0xdc>;
+-		phandle = <0x289>;
+-
+-		speaker-codecs {
+-			sound-dai = <0x261 0x262>;
+-		};
+-	};
+ 	chopin_battery_gauge {
+ 		status = "disabled";
+ 		compatible = "chopin,adc-battery";
+@@ -2911,44 +2877,6 @@
+ 			phandle = <0x1af>;
+ 		};
+ 
+-		speaker_amp: speaker_amp@34 {
+-			compatible = "mediatek,speaker_amp";
+-			#sound-dai-cells = <0x00>;
+-			reg = <0x34>;
+-			status = "okay";
+-			phandle = <0xee>;
+-		};
+-
+-		cs35l41@40 {
+-			compatible = "cirrus,cs35l41";
+-			#sound-dai-cells = <0x00>;
+-			reg = <0x40>;
+-			interrupt-parent = <&pio>;
+-			interrupts = <0x1f 0x08>;
+-			sound-name-prefix = "Right";
+-			cirrus,boost-peak-milliamp = <0x1194>;
+-			cirrus,boost-ind-nanohenry = <0x3e8>;
+-			cirrus,boost-cap-microfarad = <0x0f>;
+-			cirrus,asp-sdout-hiz = <0x01>;
+-			reset-gpios = <&pio 0x1e 0x0>;
+-			phandle = <0x261>;
+-		};
+-
+-		cs35l41@42 {
+-			compatible = "cirrus,cs35l41";
+-			#sound-dai-cells = <0x00>;
+-			reg = <0x42>;
+-			sound-name-prefix = "Left";
+-			cirrus,boost-peak-milliamp = <0x1194>;
+-			cirrus,boost-ind-nanohenry = <0x3e8>;
+-			cirrus,boost-cap-microfarad = <0x0f>;
+-			cirrus,asp-sdout-hiz = <0x01>;
+-			cirrus,tuning-has-prefix;
+-			cirrus,gpio2-src-select = <0x04>;
+-			cirrus,gpio2-output-enable;
+-			phandle = <0x262>;
+-		};
+-
+ 		i2c_lcd_bias@11 {
+ 			compatible = "mediatek,i2c_lcd_bias";
+ 			reg = <0x11>;
+@@ -3099,16 +3027,6 @@
+ };
+ 
+ &i2c9 {
+-		et7480@42 {
+-			status = "ok";
+-			compatible = "mediatek,et7480-audioswitch";
+-			reg = <0x42>;
+-			pinctrl-names = "uart_enable", "uart_disable";
+-			pinctrl-0 = <0x1e0>;
+-			pinctrl-1 = <0x1e1>;
+-			phandle = <0x1e2>;
+-		};
+-
+ 		i2c_lcd_dvdd@50 {
+ 			compatible = "mediatek,i2c_lcd_dvdd";
+ 			reg = <0x50>;
+@@ -3458,6 +3376,12 @@
+ 	status = "disabled";
+ };
+ 
++/* Mainline MT6359 codec (sound/soc/codecs/mt6359.c) expects this child. */
++&main_pmic {
++	audio-codec {
++	};
++};
++
+ &i2c2 {
+ 	status = "disabled";
+ };
+--- a/arch/arm64/configs/denniz_defconfig
++++ b/arch/arm64/configs/denniz_defconfig
+@@ -1050,6 +1050,7 @@
+ CONFIG_SND_SOC_IMX_SGTL5000=m
+ CONFIG_SND_SOC_FSL_ASOC_CARD=m
+ CONFIG_SND_SOC_IMX_AUDMIX=m
++CONFIG_SND_SOC_MT6359=m
+ CONFIG_SND_SOC_MT8183=m
+ CONFIG_SND_SOC_MT8183_MT6358_TS3A227E_MAX98357A=m
+ CONFIG_SND_SOC_MT8183_DA7219_MAX98357A=m

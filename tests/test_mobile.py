@@ -162,7 +162,7 @@ class RecipeTests(unittest.TestCase):
                                    "denniz-touch.patch", "denniz-usable-area.patch", "denniz-ft3518-packets.patch",
                                    "denniz-ft3518-identify.patch", "denniz-display-fifo.patch",
                                    "denniz-display-connector.patch", "denniz-charge-limit.patch",
-                                   "denniz-charge-thermal.patch"])
+                                   "denniz-charge-thermal.patch", "denniz-audio-dt.patch"])
 
     def test_touch_driver_is_blocked_by_default(self):
         text = (TESTING / "device-oneplus-denniz/modprobe.conf").read_text()
