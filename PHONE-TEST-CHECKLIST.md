@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R9: step 7. R10 is built and verified offline only: step 8.**
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.**
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -485,9 +485,9 @@ sudo denniz-touch load; sudo denniz-ui status
    fastboot reboot recovery
    ```
 
-## 8. R10: BUILT AND VERIFIED OFFLINE, NOT INSTALLED
+## 8. R10: INSTALLED AND FLASHED ON 2026-12-28
 
-**The phone was not contacted and still runs R9.** Nothing was installed or flashed. R10 is the kernel package `linux-oneplus-denniz-7.3.3-r11` plus a new recovery image. `oneplus-denniz-mobile` stays `0.1-r3` and is not in the upgrade bundle.
+**8a to 8d ran on the phone and passed; 8e was not run.** Results are in the table below and in `~/nord2-work/denniz-r10-session.example` on the PC. R10 is the kernel package `linux-oneplus-denniz-7.3.3-r11` plus a new recovery image. `oneplus-denniz-mobile` stays `0.1-r3` and is not in the upgrade bundle.
 
 R10 contains the R9 display fixes and touch `clock-div = <1>` unchanged, the CPU idle-injection cooling (8 `thermal-idle` devices, 10 ms idle, mapped to the existing 75 °C and 95 °C CPU passive trips; 115 °C hot trips and 117 °C LVTS reset unchanged), and the limiting-only MP2650 control (`mp2650-charger`: only `auto` and `inhibit-charge`; probe only reads `0x08`). No GPU cooling and no automatic charge or temperature protection are added.
 
@@ -515,9 +515,25 @@ Checked on the PC, 2026-12-28:
 | Device tree and machine code in the built kernel | `clock-div = <1>`; both R9 display changes present (connector type 16, FIFO table and messages); 8 `thermal-idle` nodes with maps `0 75` and `75 100`; `charger@5c` = `mps,mp2650` under `i2c11`; 30/30 script checks, log `build-host.example.invalid:~/nord2-work/denniz-pipeline-r10/check/check.log` |
 | Kernel config | `CONFIG_POWERCAP=y`, `CONFIG_IDLE_INJECT=y`, `CONFIG_CPU_IDLE_THERMAL=y`, `CONFIG_CHARGER_MP2650=y`; MCUPM CPUFreq still off |
 | Kernel warnings | 924 compiler and 185 DT warnings, same counts as R9 (all pre-existing) |
+| **On the phone, 2026-12-28** | 8a to 8d pass; details below the table |
 | QEMU: R9, upgrade, R10 boot, rollback, R9 boot | Pass. Exactly one package; `/boot/boot.img` went from `48b537dd…` to `d420bafc…` and back to `48b537dd…`. The upgraded image passes `verify-recovery-image.py`, has kernel `1bb9537b…` and the same partition UUIDs. Touch driver module unchanged: `db23180b…` |
 
 QEMU log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r10/vm-upgrade-r9r10/upgrade-test.log`. In QEMU `denniz-touch` and `postmarketos-zram-swap` fail, because its kernel has no modules.
+
+Phone results, 2026-12-28 (R9 running first: kernel build 14:53:08 UTC, `7.3.3-r9` and `0.1-r3`, `/boot/boot.img` `8e603c66…`, 39.7 °C SoC, 30.4 °C battery):
+
+| Result on the phone | |
+| --- | --- |
+| 8a | Bundle copied and checksum-verified on PC and phone (`SHA256SUMS` `07578c96…`, all `OK`, `KEY OK`). Simulation listed exactly one package; install `rc=0`. Afterwards `linux-oneplus-denniz-7.3.3-r11` and `oneplus-denniz-mobile-0.1-r3`; touch driver `db23180b…` unchanged |
+| 8b | Phone `/tmp/nord2-example-7.img` and PC copy both `LOCAL-ARTIFACT-DIGEST` (same as `/boot/boot.img` the phone made). `verify-recovery-image.py`: PASS; partition UUIDs SAME; kernel `1bb9537b…` as in the table |
+| 8c | `oplus6893`, `is-userspace: no`, `partition-size:recovery: 8000000`; flash and reboot `OKAY` twice; SSH back in 25 s. Kernel `#1 SMP PREEMPT Mon Dec 28 17:01:00 UTC 2026`, as expected, `denniz-lkfb: right half FIFO levels copied from the left half`, `card0-DSI-1`. Touch already loaded at boot (autostart on), `denniz-touch load`: on, 6 good starts; 7 controllers armed; shell inactive/disabled; 17 zones |
+| Cooling nodes and maps | 8 `idle-cpu0..7` cooling devices, max 100, cur 0. Each of the 8 CPU zones has trips `75000`, `95000`, `115000` with `cdev0`/`cdev1` bound to trips 0 and 1. No GPU cooling, as designed |
+| 8d read-only probe | `mp2650-charger` present, bound to `6-005c`, `charge_behaviour` `[auto] inhibit-charge`; probe logged `reg 0x08=0x16 charging=enabled`; regs `0x08=0x16`, `0x09=0x4c`, `0x0a=0x36`, `0x04=0x68`, `0x15=0x1d`; gauge Charging at 63–68 mA, 31.3 °C, 40.0 °C SoC |
+| 8d write trial (owner approved) | `inhibit-charge` accepted, read-back `0x08=0x06`; after 45 s gauge `Not charging`, current `0`, 8645 mV. Restore `auto`, read-back `0x08=0x16`, gauge `Charging` 68 mA. No mp2650 or I2C error in dmesg |
+| Cooling load check | 20 s, 8 busy loops: SoC 39.1 → 52.0 °C, battery 31.4 → 31.0 °C. **Over the +10 °C session guard** (+12.9 °C), below 60 °C; no further load tests. Gauge read `Discharging` −163 mA while the full battery carried the load; back to `Charging` 46 mA after. `cur_state` stayed 0 (below the 75 °C trip), so automatic cooling action is still untested |
+| Final state | R10 running (17:01:00 UTC), shell inactive and disabled at boot, renderer `software`, touch on, 7 controllers armed, ~41.8 °C SoC, 31.5 °C battery, charging. `mobile.conf` kept (`RENDERER=software`); `mobile.conf.apk-new` appeared (`RENDERER=gpu`), as on R9 |
+
+Risks and open points: the +10 °C load-test guard was exceeded (no heat damage seen; 52 °C is well under the 60 °C stop and the 75 °C trip); the CPU idle cooling has not been seen engaging; `0x15=0x1D` chip identity is still open; a rollback to R9 (8e) has not been run on the phone; USB left connected is still not safe unattended.
 
 **Not proven:**
 
