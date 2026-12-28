@@ -1,5 +1,7 @@
 # R8: R7 with the touch bus fixed, for the OnePlus Nord 2 5G (DN2103)
 
+**Replaced on the phone by R9 on 2026-12-28:** [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7. The rest describes R8.
+
 **Status: installed and flashed on the phone on 2026-12-28. Touch works and loads at every boot.** The chip ID was right in all four starts. Phosh was used by touch for about 3 minutes with software drawing and 5 minutes on the GPU. **The picture is wrong in both:** the status bar flickers and is partly missing. The GPU adds flicker elsewhere, white lines and distortion. The shell does not start at boot. **Do not leave the phone unattended:** nothing can cool this SoC, and Linux does not control charging.
 
 **Warning: the renderer setting is `gpu`, so a plain `denniz-ui start` now uses the renderer with the most picture faults.** The off-screen GPU test has passed, so nothing stops it. Run `sudo denniz-ui renderer software` first. That keeps the status bar fault but not the others.
@@ -133,7 +135,7 @@ Trial with the owner's OK: the 11 level registers were copied from left to right
 | After, text console at 30 Hz | 355 | 0 |
 | After, Phosh with software drawing | 1238 in three counts | 0 |
 
-**The owner says it no longer flashes.** The values are lost at a restart. `denniz-display-fifo.patch` (kernel package r9) sets them at boot. **It is built and tested on the PC only: not installed, not flashed, never booted** ([PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7). The driver is built into the kernel, so it needs the package and a flash of `recovery`.
+**The owner says it no longer flashes.** The values are lost at a restart. `denniz-display-fifo.patch` (kernel package r9) sets them at boot. **Installed and flashed the same day; the kernel set the values at boot** ([PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7). The driver is built into the kernel, so it needs the package and a flash of `recovery`.
 
 - **White lines and distortion with the GPU:** possibly the same cause, since GPU drawing competes for memory and a small buffer empties sooner. **Not tested.** Proof: count empty frames with the GPU before and after the change, and ask the owner whether the lines are gone.
 - **Pushes also ignore the panel's refresh signal** (measured: random phase, panel period 16.8 ms). That can still tear moving pictures. It is not what caused the flicker.
@@ -147,7 +149,7 @@ Tool, raw values and counts: `~/nord2-work/denniz-picture-session/trial` on the 
 - **Description:** `oneplus-denniz-panel.json`, corner radius 115 px, hole X 0-158 and rows 0-115, from the Android device tree. The digits hidden in the console test agree with it. gmobile 0.7.5 finds it by the name `oneplus,denniz` through `G_RESOURCE_OVERLAYS`.
 - **Why the file alone does nothing:** Phosh 0.59 moves icons on an internal display only, and `simpledrm` called itself "Unknown". `denniz-display-connector.patch` (kernel r9) calls it DSI, which the panel is. The output is then named `DSI-1`; `denniz-ui-session` reads the name from the kernel, so it works with both.
 - **Result in the trial screenshot:** first icon at X 166, last at X 1025.
-- The trial used a preloaded library instead of the kernel change. **Kernel r9 and `oneplus-denniz-mobile` r3 are built and passed the upgrade and rollback in QEMU, but are not installed,** and the r9 kernel has never booted. Steps: [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7.
+- The trial used a preloaded library instead of the kernel change. **Kernel r9 and `oneplus-denniz-mobile` r3 are installed, and the output is named `DSI-1`.** The shell has not run on them yet. Details: [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 7.
 
 ## Picture faults: diagnosis from source and logs
 

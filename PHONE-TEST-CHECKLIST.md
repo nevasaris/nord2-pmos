@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** The phone runs R8 with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** R9 is built but not installed: step 7.
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R9: step 7.**
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -65,7 +65,7 @@ ls /var/lib/denniz/touch-enabled
 | Check | Expected |
 | --- | --- |
 | Kernel | `7.3.3-oneplus-denniz` |
-| Packages | **Now:** `linux-oneplus-denniz-7.3.3-r8` and `oneplus-denniz-mobile-0.1-r2`; steps 2 to 6 are done. Before R8: `linux-oneplus-denniz-7.3.3-r7` and `oneplus-denniz-mobile-0.1-r1`: skip to step 3. With `7.3.3-r6` and `0.1-r0`: do step 2 |
+| Packages | **Now:** `linux-oneplus-denniz-7.3.3-r9` and `oneplus-denniz-mobile-0.1-r3`; steps 2 to 7c are done. Before R8: `linux-oneplus-denniz-7.3.3-r7` and `oneplus-denniz-mobile-0.1-r1`: skip to step 3. With `7.3.3-r6` and `0.1-r0`: do step 2 |
 | `denniz-ui status` | Shell inactive and disabled (`failed` after a stop that needed SIGKILL), 17 zones, about 30 to 37 °C, `LVTS: 7 controllers armed` |
 | `lsmod` | On R8 with autostart: `edt_ft5x06` is listed, and that is right. Before R8: prints nothing; if the driver is listed there, do step 3 first |
 | `touch-enabled` | On R8: exists. Before R8: no such file; if it exists there, run `sudo denniz-touch disable`, then step 3 |
@@ -316,7 +316,21 @@ sudo denniz-touch test
 
 In the third start the owner tapped once on each lower side; no taps were missed. Details: [R8-MOBILE.md](R8-MOBILE.md).
 
-## 7. R9: BUILT AND TESTED ON THE PC, NOT INSTALLED
+## 7. R9: INSTALLED AND FLASHED ON 2026-12-28
+
+**7a to 7c are done. The shell has not been started on R9 and the owner has not yet judged the picture.** 7d was not run.
+
+| Result on the phone | |
+| --- | --- |
+| Packages | Exactly two changed: `7.3.3-r9` and `0.1-r3` |
+| `recovery` | The phone's own `/boot/boot.img`: `LOCAL-ARTIFACT-DIGEST`. All checks of 7b passed |
+| Kernel | `#1 SMP PREEMPT Mon Dec 28 14:53:08 UTC 2026` |
+| Display buffer levels | `copied from the left half` in the log; all 11 registers read back equal in both halves |
+| Display name | `card0-DSI-1` |
+| Touch | Loaded by itself, `54 52` six times |
+| State after 90 s | 7 controllers armed, 37.4 °C SoC, 28.0 °C battery, renderer `software`, shell inactive |
+
+Images and logs: `~/nord2-work/denniz-r9-session.example` on the PC. `/etc/denniz/mobile.conf.apk-new` appeared; the old file was kept, it differs only in the renderer.
 
 R9 is R8 plus two picture fixes: the right half of the display gets the line buffer levels of the left half, and the status bar stays clear of the round corners and the camera hole. Both are in the kernel, the second also in `oneplus-denniz-mobile`. So **R9 needs the two packages and a flash of `recovery`**, each with its own owner approval.
 
@@ -349,14 +363,13 @@ QEMU log: `build-host.example.invalid:~/nord2-work/denniz-pipeline-r9/vm-upgrade
 
 **Not proven:**
 
-- **The R9 kernel has never started, on anything.** QEMU used a plain 7.3.3 kernel.
-- The buffer levels were tried on the phone by hand only, not set by the kernel at boot. The icon positions were tried with a preloaded library, not with this kernel.
+- Whether the owner sees no flicker on R9, and the icon positions with this kernel: the shell has not run on it.
 - White lines and distortion with the GPU: not known whether R9 changes them.
 - The rollback has not been run on the phone.
 
 ### 7a. Install the packages
 
-**OWNER OK.** `[QEMU]`; the copy commands are `[unverified]`. The stop limits at the top apply. First do step 1: expect `7.3.3-r8` and `0.1-r2`.
+**OWNER OK.** `[used]`. The stop limits at the top apply. First do step 1: expect `7.3.3-r8` and `0.1-r2`.
 
 ```sh
 # on the PC
@@ -365,6 +378,7 @@ S=$(mktemp -d "$HOME/denniz-r9-session.example"); cd "$S"
 rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r9/upgrade-from-r8/ r9/
 sha256sum r9/SHA256SUMS; (cd r9 && sha256sum -c SHA256SUMS)
 cp ~/nord2-work/denniz-r8-session.example/r8-boot.img . && sha256sum r8-boot.img
+chmod -R u+w r9             # the bundle's directories are read-only and tar would fail
 tar -C r9 -cf - . | ssh "$PHONE" 'mkdir /tmp/nord2-example-25 && tar -C /tmp/nord2-example-25 -xf -'
 # on the phone, as root (sudo -s)
 test ! -e /root/nord2-example-25 && cp -r /tmp/nord2-example-25 /root/nord2-example-25
