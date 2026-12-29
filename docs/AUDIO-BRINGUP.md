@@ -25,6 +25,8 @@ tone test still needs a separately approved phone run and the optional APK.**
 This note records the real hardware, what the mainline/fork kernel and packages
 have, what was changed locally, and the supervised phone test results.
 
+**R15 phone result, 2026-12-29:** build `EXAMPLE-BUILD-ID` (kernel `7.3.3-r18`, mobile `0.1-r5`, `firmware-oneplus-denniz-tfa-private-1-r0`) was installed, its phone-built boot image `78f28d28…` hash-verified and flashed to `recovery` only, and the phone booted R15 with Phosh on the GPU, touch on, charge policy `[auto] inhibit-charge` and temps ≤ 39.5 °C SoC / 29.7 °C battery. The 15c read-only audio pass **failed**: both `tfa9865` probes timed out reading the revision (`5-0034`/`5-0037`, `-ETIMEDOUT`/`-110`), the card never registered (`--- no soundcards ---`), and per the checklist the session stopped before any mixer write, mic capture or speaker tone. R15 is left installed, amp route off; see [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) step 15.
+
 ## 1. Hardware
 
 Vendor evidence is from the pinned OnePlus open-source trees already used for
@@ -783,6 +785,50 @@ does not disturb the display. A wrong/corrupt/other-board container could set
 wrong protection limits; the optional APK was not built or installed; `make
 verify`, QEMU and the full kernel/package build were not run. Speakers remain
 silent and unrouted by default until the supervised test passes.
+
+### Result of the R15 phone install and read-only audio pass, 2026-12-29
+
+R15 build `EXAMPLE-BUILD-ID` was installed on the phone on 2026-12-29
+from `build-host.example.invalid:~/nord2-work/denniz-pipeline-r15/upgrade-from-r14` after checking
+`SHA256SUMS` `bfca4926…` on both the PC and the phone (`KEY OK`, `/root/nord2-example-17`
+copy, R14 rollback `6e73794e…`/`e8a6ce56…` kept, `/root/nord2-example-14` kept). Pre-state
+was R14 kernel `7.3.3-r15`, mobile `0.1-r4`, `/boot/boot.img` `801ae24f…`, no
+tfa package or `/usr/lib/firmware/tfa98xx.cnt`, SoC ≤ 38.0 °C, battery 29.3 °C.
+The upgrade matched the simulation (`7.3.3-r15 -> 7.3.3-r18`, `0.1-r4 ->
+0.1-r5`) and installed the firmware package; `/usr/lib/firmware/tfa98xx.cnt`
+is `600 root:root`, 4163 bytes, SHA-256 `635300fb…`. The phone-built
+`/boot/boot.img` `LOCAL-ARTIFACT-DIGEST`
+matched the PC copy, passed `verify-recovery-image.py`, kept the same partition
+UUIDs as R14 and carried kernel `6ff2f6d0…`. `fastboot flash recovery` only was
+used (`partition-size:recovery` `8000000`, no `userdata`); the phone booted
+R15 `#1 SMP PREEMPT Tue Dec 29 08:03:52 UTC 2026` with `denniz-lkfb` OK,
+`card0-DSI-1`, shell active/enabled on GPU, `panfrost-job`, touch on with 7
+controllers armed, 18 thermal zones, cooling devices idle at 0 and
+`charge_behaviour` `[auto] inhibit-charge`.
+
+**Read-only audio failed.** All modules autoloaded (`mt6893_mt6359_denniz`,
+`snd_soc_tfa9865`, `snd_soc_mt8192_afe`, `snd_soc_mt6359`,
+`snd_soc_mtk_common`), the UCM `conf.d`/`HiFi.conf`/`Speaker.conf` files are
+installed, the DT has `sound` compatible/model, 8 pinctrl-names including
+`aud_gpio_i2s3_off/on`, `audio-codec/mediatek,mic-type-0 = 01`, i2c8 `okay`
+and `tfa9874@34`/`tfa9874@37` nodes. But dmesg shows
+`tfa9865 5-0034: error -ETIMEDOUT: failed to read revision number` / `probe
+with driver tfa9865 failed with error -110` and the same for `5-0037` (i2c
+bus 5 carries i2c8@11D04000), plus `mt6893_mt6359_denniz sound:
+audio-routing not found: using legacy probe`. No sound card registered:
+`/proc/asound/cards` is empty, `aplay -l`/`arecord -l` find no cards and
+`amixer -c 0` fails. Per 15c the session stopped without any mixer write, UCM
+set, module load, playback or capture, so the mic MTKAIF fix, nonzero capture,
+the Speaker verb and the 0.25 s -34 dBFS tone remain unproven; GPIO 148 /
+display coexistence was not exercised. The charger readback `i2ctransfer -f -y
+6 w1@0x5c 0x08 r1` also timed out three times (expected `0x16`, boot dmesg
+read `reg 0x08=0x16 charging=enabled`), and `bq28z610-0` reported `Charging`
+57000 µA while charging is inhibited. R15 remained installed with the amp
+route off and settings untouched; no rollback flash.
+
+**Next blocker:** make both TFA9874 chips answer on i2c8 (reset GPIOs 111/148,
+power/regulator, bus timing) so `tfa9865` probe succeeds and card 0 registers;
+then rerun the read-only pass and only then the supervised 15d tests.
 
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 
