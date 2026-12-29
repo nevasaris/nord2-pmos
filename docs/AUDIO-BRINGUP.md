@@ -826,6 +826,19 @@ read `reg 0x08=0x16 charging=enabled`), and `bq28z610-0` reported `Charging`
 57000 µA while charging is inhibited. R15 remained installed with the amp
 route off and settings untouched; no rollback flash.
 
+**Follow-up i2c8 finding (2026-12-29, read-only):** the timeouts are not
+limited to the amplifier. On R15, i2c8 is Linux `i2c-5` (DT
+`i2c8@11D04000`), and every transfer on it times out: the TFA9874 revision
+read at 0x34 and a read of the camera EEPROM at 0x50 both return `Operation
+timed out`, with no driver bound to `5-0034`/`5-0037` and no i2c bus-recovery
+message in dmesg. The whole controller is unusable with i2c8 enabled for the
+first time, so check its pinmux/pinctrl (including the new
+`aud_gpio_i2s3_off/on` states), controller clock or bus power before
+blaming the TFA chips' reset GPIOs 111/148. The charger bus is separate and
+healthy: the R15 adapter numbering moved it to `i2c-7` (`7-005c`, `0x08`
+reads `0x16`, `0x16`/`0x06` inhibit/restore round-trip works; the earlier
+bus-6 timeout was the stale R14 bus number).
+
 **Next blocker:** make both TFA9874 chips answer on i2c8 (reset GPIOs 111/148,
 power/regulator, bus timing) so `tfa9865` probe succeeds and card 0 registers;
 then rerun the read-only pass and only then the supervised 15d tests.

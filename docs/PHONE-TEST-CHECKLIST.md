@@ -1756,6 +1756,23 @@ amixer -c 0 contents 2>&1
 
 R15 next blocker: `tfa9865` probe times out reading the revision at both i2c8 addresses `0x34`/`0x37` (`-110`), so the card does not register and no audio control exists. Investigate i2c8 bus/clock, TFA reset GPIOs 111/148 and amplifier power before any further audio test; also re-check the charger `i2ctransfer` timeout/`Charging` status anomaly.
 
+## 16. R15 charger safety re-check on the phone (2026-12-29)
+
+**Read-only checks, then one `inhibit-charge` write with restore per 8d, run on the phone while R15 (`7.3.3-r18`, `0.1-r5`, `firmware-oneplus-denniz-tfa-private-1-r0`) was installed; no DT, module, amp, flash or reboot change.** Purpose: check whether the 15c charger anomaly (i2ctransfer timeout, `Charging` while inhibited) was a real charger fault before any rollback.
+
+| Check | Result |
+| --- | --- |
+| I2C bus numbers on R15 | Enabling i2c8 in DT shifted the adapter numbers: `i2c-7` = `i2c11@1101A000` carries the charger `7-005c` (`driver=mp2650-charger`); `i2c-5` = `i2c8@11D04000` carries `tfa9874@34`/`@37`, camera AF/sub/eeprom; `i2c-6` = `i2c10@11017000` has no 0x5c. The 15c command `i2ctransfer -f -y 6 w1@0x5c 0x08 r1` was still using R14's bus number, hit i2c-6 (i2c10) and timed out. Re-run on `-y 7`: `0x08=0x16`, `0x09=0x4c`, `0x0a=0x36`, `0x15=0x1d`, `0x04=0x68` — all baseline values, rc=0 each. Bus 6 with the same command still times out (confirmed on i2c10, which has no 0x5c), so the earlier timeouts were wrong-bus errors, not a charger or bus failure |
+| `Charging` while inhibited | Misread of sysfs: `[auto] inhibit-charge` marks `auto` as the selected behaviour, not inhibit. The charger was in `auto` with `0x08` bit 4 set (`0x16`); the gauge `Charging` was correct. No earlier inhibit was active. On this pass the gauge read `Not charging` 0 µA at 98% capacity for some minutes before the test, then `Charging` +57–71 mA after restore |
+| Cooling and trips | 18 zones, `battery-thermal` trip0 40000 / hyst 3000 and 17 LVTS trip3 55000; 9 cooling devices: `cooling_device0` `mp2650-charge` max 1 cur 0, `idle-cpu0..7` max 100 cur 0. SoC peak 39.6 °C (`cpu-l0-thermal`/`cpu-l2-thermal`), battery 30.6 °C, all far below 60/42 °C |
+| Inhibit write and readback (8d) | Pre: SoC max 39.584 °C, battery 30.6 °C, `cur_state=0`, `charge_behaviour` `[auto] inhibit-charge`, gauge `Not charging` 0 µA, `0x08=0x16`. `echo inhibit-charge` to `charge_behaviour` via `sudo tee` → rc=0, behaviour `auto [inhibit-charge]`, `0x08` reads `0x06` (bit 4 cleared, other bits preserved), rc=0, `cur_state` stays 0 |
+| 35 s while inhibited | Gauge `Not charging` 0 µA in all 7 samples; `0x08` still `0x06`, rc=0; SoC 38.2–39.5 °C, battery 30.6 °C |
+| Restore | `echo auto` → rc=0, behaviour `[auto] inhibit-charge`, `0x08=0x16`, rc=0; gauge `Charging` +59 mA immediately and +57–71 mA over the next 25 s; `cur_state=0`; no mp2650/battery-thermal error in dmesg |
+| i2c8 (bus 5) health, read-only | Every transfer times out, not just the TFAs: `i2ctransfer -f -y 5 w1@0x50 0x00 r2` (camera EEPROM) and `w1@0x34 0x00 r1` (TFA9874) both `Operation timed out`; dmesg shows `tfa9865 5-0034/5-0037: failed to read revision number -ETIMEDOUT (-110)`, no driver bound to `5-0034`/`5-0037`, and **no i2c bus-recovery message**. The whole i2c8 controller is unusable on R15, not only the amplifier probe |
+| Session limits and final state | Peak SoC ≤ 39.6 °C, battery 30.6 °C throughout; no kernel warning/oops, no SSH loss. Final: `0x08=0x16`, `charge_behaviour` `[auto] inhibit-charge`, `cur_state=0`, gauge `Charging` +57–71 mA, USB sink online. No files, DT, modules or amp routing changed |
+
+**Conclusion:** R15 charger/thermal control is healthy; the 15c anomalies were a wrong-bus read and a misread `charge_behaviour` bracket. The phone is safe to leave connected on R15. Limitation: pre-test gauge current was 0 µA (battery at 98% in charge termination), so the inhibit test proves the write path, the CHG_EN clear (`0x16`→`0x06`) and the restore (`0x06`→`0x16`) with charging resumed afterwards (+59→+71 mA), but did not observe a positive charging current drop to zero; the same driver's inhibit on this unit was previously observed under the R11 heat trial (9d). The R15 failure is the i2c8 controller being dead to all transfers (TFA and camera EEPROMs), so no sound card registers; fix i2c8 pins/pinctrl/clock or the TFA power/reset before 15d. Rollback to R14 is only needed for the audio goal, not for charger safety.
+
 ## Known gaps
 
 - **The login name is not in the repo.**
