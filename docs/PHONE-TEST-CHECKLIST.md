@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** **The phone now runs R11: step 9a to 9e were run on 2026-12-28 and passed.** Plan and remaining open points: step 9 and [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md). **R15 was installed and flashed on 2026-12-29: 15a, 15b and 15c flash/boot passed, but the 15c read-only audio check failed (`tfa9865` probe `-ETIMEDOUT` at both addresses, no sound card), so 15d was not run; see the Result subsection in step 15.** **R16 was installed, flashed and booted on 2026-12-29: install, phone-built image, recovery-only flash, display/GPU/touch and thermal/charger checks passed, but the read-only audio check failed again (`tfa9865` probe `-ETIMEDOUT` at both addresses, both targeted i2c8 ID reads timed out, no sound card). No rollback was done; the phone stays on R16; see 18c.** **A read-only i2c8 diagnostic kernel for that failure (R16-DIAG2, `7.3.3-r21`) was installed, flashed and booted on 2026-12-29; the phone now runs it. The ID reads still time out; the log points to the i2c8 register bank. See 19d.**
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** **The phone now runs R11: step 9a to 9e were run on 2026-12-28 and passed.** Plan and remaining open points: step 9 and [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md). **R15 was installed and flashed on 2026-12-29: 15a, 15b and 15c flash/boot passed, but the 15c read-only audio check failed (`tfa9865` probe `-ETIMEDOUT` at both addresses, no sound card), so 15d was not run; see the Result subsection in step 15.** **R16 was installed, flashed and booted on 2026-12-29: install, phone-built image, recovery-only flash, display/GPU/touch and thermal/charger checks passed, but the read-only audio check failed again (`tfa9865` probe `-ETIMEDOUT` at both addresses, both targeted i2c8 ID reads timed out, no sound card). No rollback was done; the phone stays on R16; see 18c.** **A read-only i2c8 diagnostic kernel for that failure (R16-DIAG2, `7.3.3-r21`) was installed, flashed and booted on 2026-12-29; the phone now runs it. The ID reads still time out; the log points to the i2c8 register bank. See 19d.** **R17 (`7.3.3-r22`, mobile `0.1-r6`) is built, verified and QEMU-tested offline only; the phone was not touched. See 20.**
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -2084,6 +2084,133 @@ base CLOCK_DIV=0404 base/ap MCU_INTR=0003/0003 apdma INT_FLAG=0 INT_EN=0 EN=1 RS
 **Smallest next fix (not written, needs approval):** in `i2c-mt65xx.c`, only for a node with `ch_offset_default`: use `+0x100` for the transfer setup, START, interrupt mask, status and acknowledge; clear the leftover AP status first; keep reset at base, as the vendor does; and send transfers of up to 8 bytes through the existing FIFO path, as the vendor can. FIFO avoids DMA, for which the vendor sets a multi-channel mode through secure firmware. Test with the boot-time ID reads only.
 
 **Meanwhile:** DIAG2 is as safe to leave running as R16. Outside the ID read it behaves the same, it has at most two reports left in this boot, and no sound card exists. Going back to R16 (19c step 6) needs a new yes from the owner.
+
+## 20. R17: i2c8 AP-bank fix, amplifier binding by node and no autoplay, built, verified and QEMU-tested (offline only, 2026-12-29)
+
+R17 is `linux-oneplus-denniz-7.3.3-r22` (commit `REWRITTEN-COMMIT`), `oneplus-denniz-mobile-0.1-r6`, `device-oneplus-denniz-0.5-r0` and the unchanged optional `firmware-oneplus-denniz-tfa-private-1-r0` container. The R16-DIAG1/DIAG2 diagnostic is removed (`REWRITTEN-COMMIT`, `REWRITTEN-COMMIT` revert `REWRITTEN-COMMIT`, `REWRITTEN-COMMIT`; `pkgrel` is above 21). A fresh pipeline root `build-host.example.invalid:~/nord2-work/denniz-pipeline-r17` was provisioned; R15, R16, R16-DIAG2 and all older artifacts/bundles were left untouched (125 old files hash-checked OK). **Phone not touched in this worker:** no contact, install, flash, reboot, playback, recording or push.
+
+**i2c8 AP bank (`denniz-i2c8-ap.patch`, `drivers/i2c/busses/i2c-mt65xx.c`).** Active only for `oneplus,denniz`, node base `0x11d04000`, `ch_offset_default = 0x100`, `mt_i2c_regs_v2` and main clock 124.8 MHz (otherwise probe refuses with `main clock %lu, no AP bank timing`). Transfer setup, START, lengths, FIFO, interrupt mask/status/acknowledge and the transfer interrupt handler use the AP bank at `+0x100`; global/shadow work (interrupt clear, soft reset, pad/IO config, initial timing, DMA warm reset, arbitration resume START) stays in the base bank as in the vendor driver. Leftover AP status is cleared before the interrupt mask is unmasked. Transfers up to 8 bytes use the FIFO path; longer transfers use the DMA path with bounded quirks (4096 bytes, one message or write-then-read). `CLOCK_DIV = 0x0404`, `TIMING = 0x001d`, `LTIMING = 0x0023`, `EXT_CONF = 0x1801`, `SCL_LOW_MAX = 0x056b`, `DELAY_LEN = 0x000a` are the vendor `set_dt_div`/formula values for `clock-div = 5` (24.96 MHz source, 30+36 counts, about 378 kHz), not guessed; an unknown source clock is refused. A timeout/error logs at most one bounded `AP bank: addr ...` line (four per boot), clears the FIFO and recovers; a held line returns `-EIO`, an arbitration park is retried once, a completed NACK returns `-ENXIO`, a timeout `-ETIMEDOUT`. The CCU bank `+0x200`, GPIO148, regulators and speaker protection are not touched. `tests/test_i2c8_ap.py` runs the driver against simulated registers and proves the pre-fix i2c8 timeout and exact register traces for i2c0 (touch), i2c11 (charger), another multi-channel node and i2c8 on another board are byte-for-byte unchanged; the built driver/DTB/objects compile with `W=1` without warnings and the DTB keeps 59 pre-existing warnings.
+
+**Card and autoplay checks (what happens if the amplifiers answer).** The card now takes the two codec phandles from the DT `speaker-codecs` child (`&speaker_right`, `&speaker_left`) instead of a hard-coded `tfa9865.8-...` name, because Linux numbers this bus `i2c-5` on the phone, so the old link could never bind. `Speakers Switch` is explicitly disabled in `late_probe` (`snd_soc_dapm_disable_pin` on the `Speakers` widget before `snd_soc_dapm_new_widgets`), so the DAPM pin starts disconnected and the switch reads off; the AFE `I2S3_CH1 DL1_CH1` / `I2S3_CH2 DL1_CH2` mixers default off. Default UCM verb `HiFi` stays mute-only (`Mute Playback`, `Mic`) with `HP Mux`/`RCV Mux`/`LOL Mux` `Open`; `Speaker.conf` is a separate verb/device only. In `tfa9865.c` probe leaves the amplifier powered down (`PWDN` set) after a valid container, and with no container (or no settings for the address) logs a bounded warning, keeps the component bound with `container_loaded = false`, makes the amp event a no-op and never powers the amplifier. The mobile package adds `/usr/share/wireplumber/wireplumber.conf.d/90-denniz-no-autosound.conf`, which matches `api.alsa.card.name = "mt6893_mt6359_denniz"` and sets `device.disabled = true` so PipeWire/WirePlumber cannot open or probe the card; Bluetooth is unaffected. No boot or Phosh unit was found that plays audio. `libcanberra-login-sound.desktop` is installed (`OnlyShowIn=GNOME`, and `XDG_CURRENT_DESKTOP=Phosh:GNOME` matches) with `libcanberra-pulse`, but with the ALSA card disabled by WirePlumber it has no card/sink to play on. This is source/config analysis and QEMU package testing, not a phone measurement: nothing should play or power the speakers by itself, and any sound or recording still needs separate owner approval.
+
+| R17 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, commit `REWRITTEN-COMMIT`, clean, `make image` |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r17/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; phone boot image is generated at install; compare unpacked kernel) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (identical to R16) |
+| Kernel `Image` inside `boot.img`, unpacked | `LOCAL-ARTIFACT-DIGEST` (52423168 bytes); release `7.3.3-oneplus-denniz` |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` (263072 bytes; R16 was `1b033096…`) |
+| `linux-oneplus-denniz-7.3.3-r22.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `oneplus-denniz-mobile-0.1-r6.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `device-oneplus-denniz-0.5-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `firmware-oneplus-denniz-tfa-private-1-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (unchanged optional private container, reused from R16; binary only in build-host.example.invalid private, never in git) |
+| `/usr/lib/firmware/tfa98xx.cnt` SHA-256 / SHA-512 | `LOCAL-ARTIFACT-DIGEST` / `LOCAL-ARTIFACT-DIGEST` |
+| `mesa-999926.3.3-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (reused) |
+| Upgrade bundle | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r17/upgrade-from-diag2` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `upgrade/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (linux `7.3.3-r22`, mobile `0.1-r6`) |
+| `rollback/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (known-good R16 linux `7.3.3-r19`, mobile `0.1-r5`) |
+| Rollback kernel `7.3.3-r19.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (the package from section 18) |
+| Rollback `oneplus-denniz-mobile-0.1-r5.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Signing key | same as R8–R16: `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
+
+Checked on build-host.example.invalid/PC, 2026-12-29 (no phone contact):
+
+| Check | Result |
+| --- | --- |
+| `make check` / `make test` | `make check` PASS. `make test`: 201 run, OK (8 skipped; whole-tree touch comparison needs `DENNIZ_TOUCH_BASE`/`DENNIZ_TOUCH_NEW`). Targeted `tests.test_i2c8_ap` 14 OK, `tests.test_audio` 49 OK |
+| Built objects/DTB | `r17-work` (fresh kernel tree, all 18 patches applied, `W=1`): `drivers/i2c/busses/i2c-mt65xx.o`, `mt6893-mt6359-denniz.o`, `tfa9865.o` compile with no warning/error; `mediatek/mt6893-oneplus-denniz.dtb` builds with 59 pre-existing DT warnings and SHA-256 `cc22b2fd…` = artifact DTB |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | PASS: artifact files match `SHA256SUMS`; boot image `verify-recovery-image.py` PASS; GPT root/boot UUIDs match cmdline; kernel release `7.3.3-oneplus-denniz`; initramfs `dm_mod`; nura rootfs with matching modules; matched Denniz pair; DT display/touch rows 0-1679, 30 Hz, 3.0 V touch supply, no GPU table; `e2fsck` clean; packages linux `7.3.3-r22`, device `0.5-r0`, mobile `0.1-r6`, mesa `999926.3.3-r0`, phosh/phoc/pipewire/wireplumber, 824 total; Panfrost/Mali-G77; FT3518 driver; first boot SSH/NetworkManager on, touch blocked, shell off, suspend masked, LVTS mode 3; rescue key/root locked/private Wi-Fi calibration |
+| `check/check_r17.py` | 79/79 PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r17/check/check.log`): DTB i2c8 `status = "okay"`, `clock-div = <0x01>`, `clock-frequency = <0x61a80>`, clocks `<imp_iic_wrap_s 4>` + `<infracfg_ao 73>`, pinctrl `denniz-i2c8-pins` `<0x7a01 0x7b01>` `bias-pull-up`, both `tfa9874@34`/`@37` intact; touch `i2c0` `clock-div = 1`; display/touch/thermal/charger/charge-policy preserved; Image symbols include `ap_xfer`/`mtk_i2c_transfer`, bounded log string and clock-refusal string; no R16-DIAG code |
+| `check/r17_audio.py` | 116/116 PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r17/check/audio-check.log`): sound node/pinctrl/I2S3 states, `speaker-codecs` = both amp phandles, both `sound-name-prefix`, UCM HiFi/Speaker checks, WirePlumber rule, module contents (DT codec lookup, `snd_soc_dapm_disable_pin`, no bus-number string), container `0600 root:root` pins matched |
+| Comparison with R16 `7.3.3-r19` | `compare-r16.log`: same 4213 files and 1596 modules; changed only `.PKGINFO`, `.SIGN.RSA…`, `boot/dtbs/mediatek/mt6893-oneplus-denniz.dtb`, `boot/vmlinuz`, `sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.ko`; `kernel.config` identical; DTB diff only the two amp phandles and the `speaker-codecs` child. `compare-mobile.log`: adds only `90-denniz-no-autosound.conf` plus `.PKGINFO`/signature |
+| QEMU: DIAG2 base, upgrade, R17 boot, rollback, R16 boot | PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r17/vm-upgrade-r17/upgrade-test.log`). Base = DIAG2 artifact `EXAMPLE-BUILD-ID` (`7.3.3-r21`, mobile `0.1-r5`, `/boot/boot.img` `cb5fbfa4…`); prestate installs tfa firmware `1-r0` container `600 root:root` `635300fb…`; bundle hash-verified (`1e7b9a1d…`); dry run lists exactly `(1/2) linux-oneplus-denniz (7.3.3-r21 -> 7.3.3-r22)` and `(2/2) oneplus-denniz-mobile (0.1-r5 -> 0.1-r6)`; after upgrade linux `7.3.3-r22`, mobile `0.1-r6`, device `0.5-r0`, firmware `1-r0`, modules and UCM present, WirePlumber rule present, `/boot/boot.img` `53912746…`, `/etc/apk/world` unchanged; R17 boots again with same image; rollback restores linux `7.3.3-r19` + mobile `0.1-r5`, world unchanged, container/UCM preserved, WirePlumber rule gone, `/boot/boot.img` `098d679c…`; R16 boots again. QEMU uses a plain Linux 7.3.3 kernel with no modules and proves package upgrade/rollback/boot only |
+
+### 20a. Reproduce the offline build, checks and bundle
+
+Local checkout commands (gitignored `pipeline.conf` points here; no phone target):
+
+```sh
+make check
+make test
+make verify BUILD=EXAMPLE-BUILD-ID
+```
+
+On build-host.example.invalid:
+
+```sh
+R17=$HOME/nord/denniz-pipeline-r17; A=$R17/artifacts/EXAMPLE-BUILD-ID
+python3 $R17/check/check_r17.py "$A/boot.img" "$A/kernel.config" $R17/check   # 79/79
+python3 $R17/check/r17_audio.py $R17/check "$A/kernel.config" \
+  $R17/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r22.apk \
+  $R17/work/packages/edge/aarch64/oneplus-denniz-mobile-0.1-r6.apk \
+  $HOME/nord/denniz-pipeline-r16/upgrade-from-r15/upgrade/aarch64/firmware-oneplus-denniz-tfa-private-1-r0.apk  # 116/116
+python3 $R17/check/compare.py $HOME/nord/denniz-pipeline-r16/upgrade-from-r15/upgrade/aarch64/linux-oneplus-denniz-7.3.3-r19.apk \
+  $R17/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r22.apk
+python3 $R17/check/post.sh EXAMPLE-BUILD-ID   # checks, compares, signs upgrade-from-diag2, creates vm bundle
+python3 $R17/qemu-upgrade-test-r17.py LOCAL-ARTIFACT-DIGEST
+```
+
+### 20b. Supervised phone install and read-only first test (owner OK required; phone untouched here)
+
+Preconditions: phone currently on R16-DIAG2 `7.3.3-r21`, mobile `0.1-r5`, device `0.5-r0`, `firmware-oneplus-denniz-tfa-private-1-r0`, container `600 root:root` sha256 `635300fb…`; cool start below 40 °C SoC / 35 °C battery, out of case on a non-flammable surface; keep `/root/nord2-example-17`, `/root/nord2-example-14`, `/root/nord2-example-39`, `r14-boot.img` `801ae24f…`, `r15-boot.img` `78f28d28…` and `r16-boot.img` `3193dd8f…`. **Stop limits: 60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s rise, unreadable/frozen sensor 10 s, SSH loss 15 s, any kernel warning/oops, any I2C/PMIC/codec/ASoC/tfa error, log flood, unexpected reset, swelling, smell, unusual heat, display flicker, touch loss or any unexpected sound.** On any stop: do not write, unplug USB first, use the established recovery route; never a plain `reboot` or a `userdata` flash. Read-only pass: no mixer writes, UCM set, playback, recording, module load or GPIO access; any sound/recording needs separate owner approval.
+
+1. **PC and phone before (OWNER OK):**
+   ```sh
+   rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r17/upgrade-from-diag2/ r17/
+   (cd r17 && sha256sum SHA256SUMS && sha256sum -c SHA256SUMS)   # 1e7b9a1d…, every file OK
+   ```
+   Copy the directory to `/root/nord2-example-41` on the phone and repeat both checks there. Then, as root on the phone:
+   ```sh
+   cmp /root/nord2-example-41/builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY-OK
+   U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-41/upgrade linux-oneplus-denniz oneplus-denniz-mobile"
+   $U -s      # exactly (1/2) 7.3.3-r21 -> r22 and (2/2) 0.1-r5 -> r6
+   denniz-ui stop
+   echo y | $U; sync; sha256sum /boot/boot.img
+   ```
+2. **Image check on the PC (OWNER OK to copy):** equal hashes phone/PC, `verify-recovery-image.py` PASS, partition UUIDs same as `r16-boot.img`, unpacked kernel `3e11cf81…`. Any mismatch: go to rollback.
+3. **Flash `recovery` only (OWNER OK):** with the screen visibly recovering (`fastboot getvar product` = `oplus6893`, `is-userspace: no`, `partition-size:recovery` `8000000`): `fastboot flash recovery r17-boot.img`, `fastboot reboot recovery`.
+4. **Read-only first test after SSH is back (as root):**
+   ```sh
+   for a in /sys/class/i2c-adapter/i2c-*; do printf '%s ' "$(basename "$a")"; readlink -f "$a/device/of_node"; done
+   I2C8=$(for a in /sys/class/i2c-adapter/i2c-*; do [ "$(readlink -f "$a/device/of_node")" = /sys/firmware/devicetree/base/i2c8@11D04000 ] && basename "$a"; done)
+   I2C11=$(for a in /sys/class/i2c-adapter/i2c-*; do [ "$(readlink -f "$a/device/of_node")" = /sys/firmware/devicetree/base/i2c11@1101A000 ] && basename "$a"; done)
+   I2C8_BUS=${I2C8#i2c-}; I2C11_BUS=${I2C11#i2c-}; echo "i2c8=$I2C8_BUS i2c11=$I2C11_BUS"
+   test -n "$I2C8_BUS" && test -n "$I2C11_BUS" && echo ADAPTERS-OK
+   uname -r; uname -v; apk info -v 2>/dev/null | grep -E 'linux-oneplus-denniz|oneplus-denniz-mobile|device-oneplus-denniz|firmware-oneplus-denniz-tfa-private'
+   ls -l /usr/lib/firmware/tfa98xx.cnt; stat -c '%a %U:%G' /usr/lib/firmware/tfa98xx.cnt; sha256sum /usr/lib/firmware/tfa98xx.cnt
+   lsmod | grep -E 'tfa9865|mt6359|mt6893|snd'
+   for d in /sys/bus/i2c/devices/$I2C8_BUS-0034 /sys/bus/i2c/devices/$I2C8_BUS-0037; do printf '%s -> ' "$d"; readlink -f "$d/driver"; done
+   sudo dmesg | grep -iE 'denniz-lkfb|card0-DSI-1|tfa|i2c-?8|asoc|snd|mt6359|mt6893|AP bank|main clock'
+   cat /proc/asound/cards; cat /proc/asound/pcm; aplay -l; arecord -l
+   amixer -c 0 contents 2>&1
+   sudo i2ctransfer -f -y "$I2C8_BUS" w1@0x34 0x03 r2
+   sudo i2ctransfer -f -y "$I2C8_BUS" w1@0x37 0x03 r2
+   sudo i2ctransfer -f -y "$I2C8_BUS" w1@0x50 0x00 r2
+   sudo i2ctransfer -f -y "$I2C11_BUS" w1@0x5c 0x08 r1
+   systemctl is-active denniz-ui denniz-touch; sudo denniz-ui status
+   cat /sys/class/power_supply/*/charge_behaviour 2>/dev/null
+   ```
+   **Expected:** packages `linux-oneplus-denniz 7.3.3-r22`, mobile `0.1-r6`, device `0.5-r0`, optional firmware `1-r0`; container `600 root:root` `635300fb…`; both amplifier ID reads return low byte `0x74` (e.g. `0c 74`), not a timeout; both `$I2C8_BUS-0034` and `-0037` bind to `tfa9865` (`lsmod` includes `snd_soc_tfa9865`, `snd_soc_mt6359`, `mt6893_mt6359_denniz`, `snd_soc_mt8192_afe`), dmesg shows no I2C/ASoC/tfa error and either container load debug or a clean `failed to load tfa98xx.cnt, amplifier disabled` warning; card 0 `mt6893_mt6359_denniz` with `Playback_1` hw:0,0 and `Capture_1` hw:0,1; read-only `amixer -c 0 contents` shows `Speakers Switch` off, `I2S3_CH1 DL1_CH1`/`I2S3_CH2 DL1_CH2` off, `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, `PGA_L_Mux None`, `ADC_L_Mux Idle`; camera `0x50` returns a reply; display `denniz-lkfb` line and `card0-DSI-1`, Phosh active/enabled renderer `gpu`, touch on with seven controllers armed and no flicker/touch loss; charger adapter by DT path returns `0x08=0x16`, `charge_behaviour` `[auto] inhibit-charge`, 18 zones, 8 `idle-cpu*` and `mp2650-charge` max 1 cur 0, temps far below 60 °C SoC / 42 °C battery; complete silence. Record the phone-built `/boot/boot.img` hash; the artifact `boot.img` `e1036a66…` is host/QEMU-only and is **not** expected on the phone.
+
+### 20c. Reading a failure, rollback and what is not proven
+
+**How to read an i2c8 failure.** The driver prints at most one bounded line per failed transfer (four per boot): `AP bank: addr 34 op 3 timeout, irq 0000, START 0001 STAT … MASK … CONTROL … ADDR … LEN … TIMING … LTIMING … FIFO … DEBUG …`. `ret -110` (`-ETIMEDOUT`) means no completion reached the wait; `ret -5` (`-EIO`) means a line is held; `ret -6` (`-ENXIO`) means a completed NACK (the controller works, look at amplifier power/reset/address or `vddd`); `ret 2` is success. In the log, `irq` is the saved AP status: bit 0 complete, bit 1 NACK, bit 3 arbitration lost, bit 5 SCL timeout, bit 8 bus error; `START` bit 0 set means still busy (held line or no working clock), bit 1 arbitration resume. `ADDR` should be `0068`/`006e`; `TIMING 001d`, `LTIMING 0023`, `CONTROL 0028` (plus DMA bits for longer transfers), `LEN 0002`; `main clock %lu, no AP bank timing` in dmesg means the controller refused the AP timing before any transfer (no i2c8 adapter). `no speaker amplifiers` means the card's codec phandles did not resolve (check both amp drivers bound). If `tfa9865` probes return a timeout with no `AP bank` line, the four-line budget is used up or the controller probe failed: stop read-only and report dmesg plus `i2ctransfer` output. Never reload modules, rescan, write GPIO/registers or use `-f` beyond the listed read-only ID reads.
+
+**Rollback (OWNER OK), to R16 `7.3.3-r19` + mobile `0.1-r5`:**
+```sh
+# phone, as root
+denniz-ui stop
+cp /etc/apk/world /root/nord2-example-62
+echo y | apk add --repositories-file /dev/null -X /root/nord2-example-41/rollback linux-oneplus-denniz=7.3.3-r19 oneplus-denniz-mobile=0.1-r5
+cp /root/nord2-example-62 /etc/apk/world; sync
+sha256sum /boot/boot.img                   # must match the saved R16 phone image 3193dd8f…
+```
+Then, with separate owner approval, `fastboot flash recovery r16-boot.img` and `fastboot reboot recovery` if needed; keep `/root/nord2-example-17`, `/root/nord2-example-14`, `/root/nord2-example-39`, the firmware container and UCM files; never flash `userdata`. If R17 does not boot, flash `r16-boot.img` first and run the package rollback afterwards.
+
+**Not proven:** the AP-bank access on the phone's i2c8 hardware (the shell test uses simulated registers only); that the two TFA9874s have power/reset and answer with ID `0x74` (a NACK or timeout is still possible); the unmodelled 1.8 V `vddd`; GPIO148 legacy overlap causing display flicker; container parsing, prototype/protection limits and the I2S3 audible path; computed 378 kHz bus timing; absence of any self-play/power is from source/config analysis plus QEMU package boot, not a phone measurement; QEMU uses a plain kernel with no modules and proves package upgrade/rollback/boot only. R17 is offline only; the phone remains on DIAG2 and needs separate owner approval to install and flash. Any sound or recording stays a separate owner approval.
 
 ## Known gaps
 
