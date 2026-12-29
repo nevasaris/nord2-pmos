@@ -1,0 +1,218 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3369,9 +3369,15 @@
+ 	status = "disabled";
+ };
+ 
+-/* Mainline MT6359 codec (sound/soc/codecs/mt6359.c) expects this child. */
++/*
++ * Mainline MT6359 codec (sound/soc/codecs/mt6359.c) expects this child.
++ * AIN0/AIN1 are the handset analog microphone inputs; the codec DT default is
++ * IDLE, so select the analog microphone type (ACC) explicitly.  No output
++ * path, micbias voltage override or speaker amplifier is configured here.
++ */
+ &main_pmic {
+ 	audio-codec {
++		mediatek,mic-type-0 = <1>; /* ACC (analog mic, AIN0/MICBIAS0) */
+ 	};
+ };
+ 
+--- a/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
++++ b/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
+@@ -7,16 +7,27 @@
+  * are exposed as user PCMs (AFE DL1/UL1).  No output DAPM route is attached:
+  * all MT6359 outputs stay off and the TFA9874 amplifiers are never touched.
+  * The only machine DAPM route is the AIN0 microphone capture path.
++ *
++ * The BE init selects MTKAIF protocol 2 and runs the MT6359 MISO phase
++ * calibration once when the card is bound, as every upstream and vendor
++ * MT6359 machine driver does.  That touches only the AFE ADDA pads and the
++ * codec MISO loopback during calibration; no output path is enabled.
+  */
+ 
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
+ #include <sound/pcm_params.h>
+ #include <sound/soc.h>
+ 
++#include "../../codecs/mt6359.h"
++#include "../common/mtk-afe-platform-driver.h"
+ #include "../common/mtk-soc-card.h"
+ #include "../common/mtk-soundcard-driver.h"
++#include "mt8192-afe-clk.h"
++#include "mt8192-afe-common.h"
+ #include "mt8192-afe-gpio.h"
+ 
+ #define DRIVER_NAME	"mt6893_mt6359_denniz"
+@@ -38,6 +49,8 @@
+ 						   "mt6359-snd-codec-aif1")),
+ 		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
+ 
++static int mt6893_mt6359_denniz_init(struct snd_soc_pcm_runtime *rtd);
++
+ static struct snd_soc_dai_link mt6893_mt6359_denniz_dai_links[] = {
+ 	{
+ 		.name = "Playback_1",
+@@ -64,6 +77,7 @@
+ 		.name = "Primary Codec",
+ 		.no_pcm = 1,
+ 		.ignore_suspend = 1,
++		.init = mt6893_mt6359_denniz_init,
+ 		SND_SOC_DAILINK_REG(primary_codec),
+ 	},
+ };
+@@ -92,6 +106,151 @@
+ 	.num_dapm_routes = ARRAY_SIZE(mt6893_mt6359_denniz_routes),
+ };
+ 
++/*
++ * MTKAIF protocol 2 needs the MISO sampling phase chosen by the test loop
++ * below (same sequence as mt8192-mt6359-rt1015-rt5682.c and the vendor
++ * mt6885-mt6359 machine driver).  Only the ADDA ch12 path is calibrated
++ * because this board has no ADDA6/ch34 clock or pinctrl states.
++ */
++static int mt6893_mt6359_denniz_mtkaif_calibration(struct snd_soc_pcm_runtime *rtd)
++{
++	struct snd_soc_component *cmpnt_afe =
++		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
++	struct snd_soc_component *cmpnt_codec =
++		snd_soc_rtd_to_codec(rtd, 0)->component;
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt_afe);
++	struct mt8192_afe_private *afe_priv = afe->platform_priv;
++	int phase;
++	unsigned int monitor;
++	int test_done_1, test_done_2;
++	int cycle_1, cycle_2;
++	int prev_cycle_1 = 0, prev_cycle_2 = 0;
++	int chosen_phase_1 = 0, chosen_phase_2 = 0;
++	int counter;
++	bool calib_ok = true;
++
++	pm_runtime_get_sync(afe->dev);
++	mt8192_afe_gpio_request(afe->dev, true, MT8192_DAI_ADDA, 1);
++	mt8192_afe_gpio_request(afe->dev, true, MT8192_DAI_ADDA, 0);
++
++	mt6359_mtkaif_calibration_enable(cmpnt_codec);
++
++	/* Set MTKAIF clock protocol 2 during the test. */
++	regmap_update_bits(afe->regmap, AFE_AUD_PAD_TOP, 0xff, 0x38);
++	regmap_update_bits(afe->regmap, AFE_AUD_PAD_TOP, 0xff, 0x39);
++
++	/* Set test type to synchronizer pulse. */
++	regmap_update_bits(afe_priv->topckgen,
++			   CKSYS_AUD_TOP_CFG, 0xffff, 0x4);
++
++	afe_priv->mtkaif_calibration_num_phase = 42;	/* mt6359: 0 ~ 42 */
++	afe_priv->mtkaif_chosen_phase[0] = -1;
++	afe_priv->mtkaif_chosen_phase[1] = -1;
++	afe_priv->mtkaif_chosen_phase[2] = -1;
++
++	for (phase = 0;
++	     phase <= afe_priv->mtkaif_calibration_num_phase && calib_ok;
++	     phase++) {
++		mt6359_set_mtkaif_calibration_phase(cmpnt_codec, phase, phase, 0);
++
++		regmap_update_bits(afe_priv->topckgen,
++				   CKSYS_AUD_TOP_CFG, 0x1, 0x1);
++
++		test_done_1 = 0;
++		test_done_2 = 0;
++		cycle_1 = -1;
++		cycle_2 = -1;
++		counter = 0;
++		while (test_done_1 == 0 || test_done_2 == 0) {
++			regmap_read(afe_priv->topckgen,
++				    CKSYS_AUD_TOP_MON, &monitor);
++
++			test_done_1 = (monitor >> 28) & 0x1;
++			test_done_2 = (monitor >> 29) & 0x1;
++			if (test_done_1 == 1)
++				cycle_1 = monitor & 0xf;
++			if (test_done_2 == 1)
++				cycle_2 = (monitor >> 4) & 0xf;
++
++			/* handle if never test done */
++			if (++counter > 10000) {
++				dev_err(afe->dev,
++					"%s(), test fail, cycle_1 %d, cycle_2 %d, monitor 0x%x\n",
++					__func__, cycle_1, cycle_2, monitor);
++				calib_ok = false;
++				break;
++			}
++		}
++
++		if (phase == 0) {
++			prev_cycle_1 = cycle_1;
++			prev_cycle_2 = cycle_2;
++		}
++
++		if (cycle_1 != prev_cycle_1 &&
++		    afe_priv->mtkaif_chosen_phase[0] < 0) {
++			afe_priv->mtkaif_chosen_phase[0] = phase - 1;
++			afe_priv->mtkaif_phase_cycle[0] = prev_cycle_1;
++		}
++
++		if (cycle_2 != prev_cycle_2 &&
++		    afe_priv->mtkaif_chosen_phase[1] < 0) {
++			afe_priv->mtkaif_chosen_phase[1] = phase - 1;
++			afe_priv->mtkaif_phase_cycle[1] = prev_cycle_2;
++		}
++
++		regmap_update_bits(afe_priv->topckgen,
++				   CKSYS_AUD_TOP_CFG, 0x1, 0x0);
++
++		if (afe_priv->mtkaif_chosen_phase[0] >= 0 &&
++		    afe_priv->mtkaif_chosen_phase[1] >= 0)
++			break;
++	}
++
++	if (afe_priv->mtkaif_chosen_phase[0] >= 0)
++		chosen_phase_1 = afe_priv->mtkaif_chosen_phase[0];
++	if (afe_priv->mtkaif_chosen_phase[1] >= 0)
++		chosen_phase_2 = afe_priv->mtkaif_chosen_phase[1];
++
++	mt6359_set_mtkaif_calibration_phase(cmpnt_codec,
++					    chosen_phase_1,
++					    chosen_phase_2, 0);
++
++	/* disable rx fifo */
++	regmap_update_bits(afe->regmap, AFE_AUD_PAD_TOP, 0xff, 0x38);
++
++	mt6359_mtkaif_calibration_disable(cmpnt_codec);
++
++	mt8192_afe_gpio_request(afe->dev, false, MT8192_DAI_ADDA, 1);
++	mt8192_afe_gpio_request(afe->dev, false, MT8192_DAI_ADDA, 0);
++	pm_runtime_put(afe->dev);
++
++	dev_dbg(afe->dev, "%s(), mtkaif_chosen_phase[0/1]:%d/%d ok %d\n",
++		__func__, afe_priv->mtkaif_chosen_phase[0],
++		afe_priv->mtkaif_chosen_phase[1], calib_ok);
++
++	return 0;
++}
++
++static int mt6893_mt6359_denniz_init(struct snd_soc_pcm_runtime *rtd)
++{
++	struct snd_soc_component *cmpnt_afe =
++		snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
++	struct snd_soc_component *cmpnt_codec =
++		snd_soc_rtd_to_codec(rtd, 0)->component;
++	struct mtk_base_afe *afe = snd_soc_component_get_drvdata(cmpnt_afe);
++	struct mt8192_afe_private *afe_priv = afe->platform_priv;
++
++	/* Set MTKAIF protocol 2 and calibrate the MISO phases. */
++	mt6359_set_mtkaif_protocol(cmpnt_codec,
++				   MT6359_MTKAIF_PROTOCOL_2_CLK_P2);
++	afe_priv->mtkaif_protocol = MTKAIF_PROTOCOL_2_CLK_P2;
++
++	mt6893_mt6359_denniz_mtkaif_calibration(rtd);
++
++	return 0;
++}
++
+ static int mt6893_mt6359_denniz_soc_probe(struct mtk_soc_card_data *soc_card_data,
+ 					  bool legacy)
+ {

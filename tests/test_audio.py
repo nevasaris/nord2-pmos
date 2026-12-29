@@ -16,6 +16,7 @@ PACKAGE = REPO / "device/testing/linux-oneplus-denniz"
 PATCH = PACKAGE / "denniz-audio-dt.patch"
 CARD_PATCH = PACKAGE / "denniz-audio-card.patch"
 PCM_PATCH = PACKAGE / "denniz-audio-pcm.patch"
+MIC_PATCH = PACKAGE / "denniz-audio-mic.patch"
 MOBILE = REPO / "device/testing/oneplus-denniz-mobile"
 UCM_MAIN = MOBILE / "mt6893_mt6359_denniz.conf"
 UCM_HIFI = MOBILE / "denniz-HiFi.conf"
@@ -76,7 +77,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=15\n", recipe)
+        self.assertIn("pkgrel=16\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -268,6 +269,78 @@ class AudioPcmPatchTests(unittest.TestCase):
             self.assertNotIn(forbidden, code)
 
 
+class AudioMicPatchTests(unittest.TestCase):
+    """R15: MTKAIF protocol 2/calibration and analog mic type for AIN0."""
+
+    def test_mic_patch_is_packaged_after_the_pcm_patch(self):
+        recipe = (PACKAGE / "APKBUILD").read_text()
+        self.assertIn("\tdenniz-audio-mic.patch\n", recipe)
+        digest = hashlib.sha512(MIC_PATCH.read_bytes()).hexdigest()
+        self.assertIn(f"{digest}  denniz-audio-mic.patch\n", recipe)
+        self.assertLess(recipe.index("denniz-audio-pcm.patch\n"),
+                        recipe.index("denniz-audio-mic.patch\n"))
+
+    def test_mic_patch_touches_only_board_dts_and_card_driver(self):
+        headers = re.findall(r"^--- a/([^\t\n]+)", MIC_PATCH.read_text(), re.MULTILINE)
+        self.assertEqual(headers, [DTS, CARD_DRIVER])
+
+    def test_be_init_sets_mtkaif_protocol_2_and_calibrates(self):
+        raw = added(CARD_DRIVER, MIC_PATCH)
+        for include in (
+            "#include <linux/pm_runtime.h>",
+            "#include <linux/regmap.h>",
+            '#include "../../codecs/mt6359.h"',
+            '#include "../common/mtk-afe-platform-driver.h"',
+            '#include "mt8192-afe-clk.h"',
+            '#include "mt8192-afe-common.h"',
+        ):
+            self.assertIn(include, raw)
+        source = code_lines(raw)
+        for marker in (
+            "mt6893_mt6359_denniz_mtkaif_calibration",
+            "mt6893_mt6359_denniz_init",
+            "MT6359_MTKAIF_PROTOCOL_2_CLK_P2",
+            "afe_priv->mtkaif_protocol = MTKAIF_PROTOCOL_2_CLK_P2",
+            "mt6359_set_mtkaif_protocol(cmpnt_codec,",
+            "mt6359_mtkaif_calibration_enable(cmpnt_codec)",
+            "mt6359_mtkaif_calibration_disable(cmpnt_codec)",
+            "mt6359_set_mtkaif_calibration_phase(cmpnt_codec,",
+            "afe_priv->mtkaif_calibration_num_phase = 42",
+            "CKSYS_AUD_TOP_CFG",
+            "CKSYS_AUD_TOP_MON",
+            "MT8192_DAI_ADDA, 1",
+            "MT8192_DAI_ADDA, 0",
+            "pm_runtime_get_sync(afe->dev)",
+            "pm_runtime_put(afe->dev)",
+            ".init = mt6893_mt6359_denniz_init",
+        ):
+            self.assertIn(marker, source)
+        # Only the ADDA ch12 pads exist on this board; never request ch34.
+        self.assertNotIn("ADDA_CH34", source)
+        self.assertNotIn("aud_dat_miso_ch34", source)
+        self.assertNotIn("aud_dat_mosi_ch34", source)
+
+    def test_mic_patch_does_not_add_any_output_or_amplifier_path(self):
+        source = code_lines(added(CARD_DRIVER, MIC_PATCH))
+        for forbidden in (
+            "Receiver", "Headphone", "LINEOUT", "I2S3", "TFA", "tfa98",
+            "cs35l41", "HP Mux", "RCV Mux", "LOL Mux", "DAC In Mux",
+            "i2c_transfer", "i2c_smbus", "gpiod_set_value",
+            "of_get_named_gpio", "snd_soc_dapm_enable_pin",
+            "snd_soc_component_write", "SND_SOC_DAPM_MIC",
+            "SND_SOC_DAPM_ROUTE",
+        ):
+            self.assertNotIn(forbidden, source)
+
+    def test_dt_selects_analog_microphone_type_for_ain0(self):
+        added_dts = code_lines(added(DTS, MIC_PATCH))
+        self.assertIn("mediatek,mic-type-0 = <1>", added_dts)
+        self.assertNotIn("mic-type-1", added_dts)
+        self.assertNotIn("mic-type-2", added_dts)
+        for forbidden in ("sound-dai", "tfa", "TFA", "speaker", "i2c", "aud_gpio"):
+            self.assertNotIn(forbidden, added_dts)
+
+
 class AudioUcmTests(unittest.TestCase):
     def test_mobile_package_installs_ucm_files(self):
         recipe = (MOBILE / "APKBUILD").read_text()
@@ -373,6 +446,27 @@ class AudioDocTests(unittest.TestCase):
         ):
             self.assertIn(marker, text)
 
+
+    def test_document_records_the_r15_mtkaif_and_mic_type_step(self):
+        text = DOC.read_text()
+        for marker in (
+            "R15",
+            "denniz-audio-mic",
+            "MTKAIF_PROTOCOL_2_CLK_P2",
+            "mtkaif_chosen_phase",
+            "mt6359_set_mtkaif_protocol",
+            "mt6359_mtkaif_calibration_enable",
+            "mediatek,mic-type-0",
+            "ACC",
+            "1.9 V",
+            "2500 mV",
+            "non-zero",
+            "60 °C",
+            "42 °C",
+            "make verify",
+            "unproven",
+        ):
+            self.assertIn(marker, text)
 
     def test_document_records_the_r14_mute_only_pcm_and_ucm_step(self):
         text = DOC.read_text()

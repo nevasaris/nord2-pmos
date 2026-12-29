@@ -6,9 +6,12 @@ applies, and the 1 s mute-only playback opened cleanly with all output muxes
 `Open`. The 1 s AIN0 mic capture exited 0 but returned an all-zero WAV, so the
 capture path is not yet proven to carry microphone audio; speakers remain
 unrouted and need the TFA9874 driver plus `tfa98xx.cnt`.** R12 had no sound
-card; R13 added the card and codec modalias autoload. This note records the real
-hardware, what the mainline/fork kernel and packages have, what was changed
-locally, and the supervised phone test results.
+card; R13 added the card and codec modalias autoload. **R15 (offline only,
+2026-12-29) adds the missing MTKAIF protocol 2 + MISO phase calibration in the
+machine driver and selects the analog mic type (ACC) in DT (`denniz-audio-mic`
+patch, linux `pkgrel=16`); phone not touched, non-zero capture still unproven.**
+This note records the real hardware, what the mainline/fork kernel and packages
+have, what was changed locally, and the supervised phone test results.
 
 ## 1. Hardware
 
@@ -283,10 +286,134 @@ table in [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 14.
 - Temps stayed 30.5 °C battery, 38.9–40.3 °C SoC peak; no kernel warning, oops,
   I2C/ASoC error, SSH loss or unexpected sound.
 
-Next blocker: find why AIN0 capture returns zero samples (micbias/mic-type
-settings, codec PGA/ADC gain, MTKAIF clocking or mic routing), then the TFA9874
-speaker amplifier driver and `tfa98xx.cnt`. Do not enable the chopin card or
-route speakers.
+Next blocker after R14: find why AIN0 capture returned zero samples; R15 below
+addresses it, then the TFA9874 speaker amplifier driver and `tfa98xx.cnt`. Do
+not enable the chopin card or route speakers.
+
+### R15: MTKAIF protocol 2/calibration and analog mic type for AIN0 (offline only, 2026-12-29)
+
+`denniz-audio-mic.patch` (linux package `pkgrel=16`, applied after
+`denniz-audio-pcm.patch`) changes only the board DTS and the denniz machine
+driver. Mobile `0.1-r4`, the UCM files and every output/speaker path are
+unchanged. **Phone not touched**: no install, flash, push, reboot or full build.
+
+**Root cause of the all-zero R14 capture.** R14's card bound MT6359 AIF1 to AFE
+ADDA but left the MTKAIF link at protocol 1 with no calibration:
+
+- The mainline MT6359 codec defaults `mtkaif_protocol` to
+  `MT6359_MTKAIF_PROTOCOL_1` (`sound/soc/codecs/mt6359.h:4037-4039`; struct
+  field zeroed in probe); its MTKAIF TX enable for protocol 1 writes
+  `MT6359_AFE_ADDA_MTKAIF_CFG0 = 0x0000` and `MT6359_AFE_AUD_PAD_TOP = 0x3100`
+  (`mt6359.c:150-161`). The MT8192 AFE for protocol 1 writes
+  `AFE_AUD_PAD_TOP = 0x30` and `AFE_ADDA_MTKAIF_CFG0 = 0x0`
+  (`mt8192-dai-adda.c:323-327`, `mt8192-dai-adda.c:426-433`).
+- Every working MT6359 machine driver instead sets `MT6359_MTKAIF_PROTOCOL_2_CLK_P2`,
+  sets `afe_priv->mtkaif_protocol = MTKAIF_PROTOCOL_2_CLK_P2`, and runs the
+  phase calibration loop (phases 0–42) at BE init: mainline
+  `mt8192-mt6359-rt1015-rt5682.c:150-305,307-323`, `mt8188-mt6359.c:551-560`,
+  `mt8195-mt6359.c:318-328`; vendor OP-R `mt6885-mt6359.c:321-327`. Protocol 2
+  needs the calibrated `mtkaif_chosen_phase[]`/`mtkaif_phase_cycle[]` to program
+  clock inversion and MISO delay in `mtk_adda_mtkaif_cfg_event`
+  (`mt8192-dai-adda.c:346-425`; vendor `mt6885-dai-adda.c:453-553`). Without
+  protocol 2 + phase calibration the AFE ADDA RX receives no valid MISO frames
+  from the codec, so UL1 DMA fills zeros — matching R14's 48000 of 48000
+  exactly-zero samples.
+- The analog/DAPM path was already sound: the codec has
+  `AIN0 -> PGA_L -> ADC_L -> UL_SRC_MUX -> MISO0_MUX -> AIF1TX`
+  (`mt6359.c:2464-2620`), `MIC_BIAS_0` enable/1.9 V setup in
+  `mt_mic_bias_0_event` (`mt6359.c:1340-1388`), ADC clock generator in
+  `mt_adc_clk_gen_event` (`mt6359.c:1265-1335`), and the R14 UCM set the muxes;
+  dmesg showed no `invalid pga mux` error from `mt_pga_l_event`
+  (`mt6359.c:1679-1695`) and no "no backend DAIs enabled" for `Capture_1`. Mic
+  type only selects DCC/ECM bias and precharge refinements in
+  `mt_mic_bias_0_event`/`mt_pga_l_event`; the DT default is IDLE
+  (`mt6359.c:2884-2910`), so the DT now names the analog type explicitly. The
+  vendor DT asks 2500 mV for micbias0/2 (`mt6893_vendor.dts:7411-7412`), while
+  mainline uses 1.9 V (`mt6359.c:1374-1377`); that voltage difference is left
+  unchanged and remains unproven for capture level (it cannot explain exact
+  digital zeros).
+
+**Change.** (1) The `Primary Codec` BE link gets
+`.init = mt6893_mt6359_denniz_init`; that init calls
+`mt6359_set_mtkaif_protocol(cmpnt_codec, MT6359_MTKAIF_PROTOCOL_2_CLK_P2)`,
+sets `afe_priv->mtkaif_protocol = MTKAIF_PROTOCOL_2_CLK_P2`, and runs a ported
+ADDA ch12 MISO calibration loop (phases 0–42, `mtkaif_chosen_phase[0/1]`,
+`mtkaif_phase_cycle[0/1]`) using `mt6359_mtkaif_calibration_enable`,
+`mt6359_set_mtkaif_calibration_phase`, `mt6359_mtkaif_calibration_disable`, AFE
+`AFE_AUD_PAD_TOP` 0x38/0x39 and topckgen `CKSYS_AUD_TOP_CFG/MON`. Only the two
+ADDA pinctrl states this board has (`aud_dat_miso_on`/`aud_dat_mosi_on` via
+`MT8192_DAI_ADDA`) are requested; no ADDA6/ch34 states or clocks are touched.
+The calibration uses only the codec MISO loopback and AFE pads, then resets the
+RX FIFO and pads; it adds no output route, DAC/HP/RCV/LO mux, I2C access or
+amplifier GPIO. (2) The `audio-codec` child under `&main_pmic` gains
+`mediatek,mic-type-0 = <1>; /* ACC */` (analog microphone), matching upstream
+analog-mic MT6359 boards (`mt8390-genio-common.dtsi:725`). No other DT change:
+the decompiled DTB diff against R14 is exactly that one property. UCM and the
+`Mute Playback` path are unchanged.
+
+**Offline verification (build-host.example.invalid, 2026-12-29, `~/nord2-work/audio-mic-build`).** A fresh
+copy of `kernel-dev/pristine` (b47fa6cd) in a reused build directory (no full
+build); all 15 patches applied cleanly; `denniz_defconfig` and `olddefconfig`
+succeeded; `mt6893-mt6359-denniz.o` and `mediatek/mt6893-oneplus-denniz.dtb`
+compiled with exit 0 and no warning from the changed file (only the pre-existing
+DT warnings). `nm -u` on the object shows the new undefined refs
+`mt6359_set_mtkaif_protocol`, `mt6359_mtkaif_calibration_enable`,
+`mt6359_mtkaif_calibration_disable`, `mt6359_set_mtkaif_calibration_phase`,
+`regmap_read`, `regmap_update_bits_base`; strings include the calibration
+failure message, `MT6359_MTKAIF_PROTOCOL_2_CLK_P2` and
+`MTKAIF_PROTOCOL_2_CLK_P2`; no `Speaker`/`Headphone`/`Receiver`/`tfa` strings.
+The decompiled DTB has `audio-codec/mediatek,mic-type-0 = <0x01>` and an
+unchanged sound node (six pinctrl states, same compatible/model/platform).
+`make test` passes with the new offline checks. Not done: full kernel/Image
+build, package build, `make verify`, QEMU, or any phone contact. `make verify`
+and a QEMU package-upgrade/boot check remain required before the phone because
+the kernel module/DTB and linux package changed (AGENTS.md).
+
+**Phone test plan (requires separate owner OK; phone not touched in this
+change).** Preconditions and stop limits as in R14: owner present, phone out of
+its case on a non-flammable surface, cool start below 40 °C SoC / 35 °C battery,
+R14 rollback packages and recovery image (`r14-boot.img` `801ae24f…`, section
+14) retained. **Stop limits: any SoC zone ≥ 60 °C or battery ≥ 42 °C**, +10 °C
+from start, >5 °C/s rise, unreadable/frozen sensor for 10 s, SSH loss over 15 s,
+any kernel warning/oops, any I2C/PMIC/codec/ASoC error, log flood, unexpected
+reset, swelling, smell or unusual heat. On any stop: do not write, unplug USB
+first, use the established recovery route; never a plain `reboot`.
+
+1. **Read-only pass** after an owner-approved R15 image (kernel `7.3.3-r16`,
+   mobile `0.1-r4`): `cat /proc/asound/cards`, `/proc/asound/pcm`,
+   `aplay -l`/`arecord -l`, `lsmod`, `amixer -c 0 contents` (read-only; all
+   output muxes still `Open`/off), thermal zones, and dmesg. Expect the same
+   card and PCMs, `mt6359`/`mt6893_mt6359_denniz` loaded, the MTKAIF calibration
+   at card bind with **no** `test fail`/`invalid pga mux`/ASoC error line, no
+   I2C/PMIC error, and `audio-codec/mediatek,mic-type-0` present in the DT
+   (e.g. `od -An -tx1 /sys/firmware/devicetree/base/.../audio-codec/mediatek,mic-type-0`
+   shows `00 00 00 01`). Listen for complete silence; stop if any node, mixer
+   control or error differs. No mixer writes or playback in this pass.
+2. **Tiny capture test** only with a separate explicit OK: keep `denniz-ui` and
+   thermal status open; use the same batch UCM enable as R14 (`alsaucm -b` with
+   `set _verb HiFi` and `set _enadev 'Mic'`) and record one 1 s mono 48 kHz file
+   with `timeout 4 arecord -D hw:0,1 -f S16_LE -r 48000 -c 1 -d 1 /tmp/nord2-example-19`.
+   Inspect the level on the phone without routing to any speaker: count
+   non-zero samples and min/max/dc (for example
+   `od -An -v -t d2 -j 44 /tmp/nord2-example-19 | awk '{for(i=1;i<=NF;i++){if($i!=0)n++; if($i<mn||!c){mn=$i;mx=$i;c=1} if($i>mx)mx=$i}} END{print "nonzero="n,"min="mn,"max="mx}'`).
+   Expected: non-zero samples with plausible quiet-room levels (not all zeros);
+   if still all-zero, stop, keep the dmesg and mixer dump, and do not guess
+   more. Restore the UCM device off and the mixer state afterwards. Never
+   select `HP Mux`/`RCV Mux`/`LOL Mux` playback, any `Speaker`/`Earpiece`
+   device, `tfa98xx`/`i2c8`, or play the recording to a speaker. Rollback if
+   limits are crossed: apk downgrade linux to `7.3.3-r15` (mobile stays
+   `0.1-r4`) and restore the R14 recovery image if needed.
+
+**What remains unproven.** That the MTKAIF calibration converges on this board
+and that `Capture_1` now returns non-zero microphone audio (only a phone test
+proves it; offline proves compile/DT only). Hardware micbias at 1.9 V versus
+the vendor's 2500 mV request, ACC versus an ECM/DCC mic type, the default
+0 dB PGA gain (`PGA1 Volume`), mic quality/noise, and back-mic AIN2/AIN3 are
+not measured. Audible silence of `Mute Playback` was not listened to remotely.
+Speakers/earpiece/headphone/USB-C headset remain silent; no TFA9874 driver or
+`tfa98xx.cnt`. No QEMU boot, `make verify`, full kernel build, package build,
+install or phone contact was done. Stop and rollback on any unexpected sound,
+error, warning or thermal rise.
 
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 
