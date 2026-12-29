@@ -1,6 +1,6 @@
 --- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
-@@ -3369,9 +3369,15 @@
+@@ -3369,9 +3369,16 @@
  	status = "disabled";
  };
  
@@ -8,12 +8,13 @@
 +/*
 + * Mainline MT6359 codec (sound/soc/codecs/mt6359.c) expects this child.
 + * AIN0/AIN1 are the handset analog microphone inputs; the codec DT default is
-+ * IDLE, so select the analog microphone type (ACC) explicitly.  No output
-+ * path, micbias voltage override or speaker amplifier is configured here.
++ * IDLE, so select the analog microphone type explicitly.  The vendor audio
++ * HAL defaults Mic1 to DCC (Mic1TypeDCCMode), not ACC.  No output path,
++ * micbias voltage override or speaker amplifier is configured here.
 + */
  &main_pmic {
  	audio-codec {
-+		mediatek,mic-type-0 = <1>; /* ACC (analog mic, AIN0/MICBIAS0) */
++		mediatek,mic-type-0 = <3>; /* DCC (analog DC-coupled mic, AIN0/MICBIAS0) */
  	};
  };
  

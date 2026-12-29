@@ -3,7 +3,7 @@
 @@ -3378,6 +3378,12 @@
  &main_pmic {
  	audio-codec {
- 		mediatek,mic-type-0 = <1>; /* ACC (analog mic, AIN0/MICBIAS0) */
+ 		mediatek,mic-type-0 = <3>; /* DCC (analog DC-coupled mic, AIN0/MICBIAS0) */
 +		/*
 +		 * Board stock DT asks 2500 mV for both microphone biases
 +		 * (mt6359_snd: mediatek,micbias0/2-mv = <2500>).

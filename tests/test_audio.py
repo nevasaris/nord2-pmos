@@ -85,7 +85,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=23\n", recipe)
+        self.assertIn("pkgrel=24\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -340,9 +340,12 @@ class AudioMicPatchTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, source)
 
-    def test_dt_selects_analog_microphone_type_for_ain0(self):
+    def test_dt_selects_dcc_microphone_type_for_ain0(self):
+        # Vendor HAL default GetMicDeviceMode(0)=2 selects Mic1TypeDCCMode
+        # (Mic_Type_Mux_0 = DCC), not ACC; mainline mt6359 needs the DCC
+        # DAPM route/DCC_CLK and preamp DCCEN for AIN0.
         added_dts = code_lines(added(DTS, MIC_PATCH))
-        self.assertIn("mediatek,mic-type-0 = <1>", added_dts)
+        self.assertIn("mediatek,mic-type-0 = <3>", added_dts)
         self.assertNotIn("mic-type-1", added_dts)
         self.assertNotIn("mic-type-2", added_dts)
         for forbidden in ("sound-dai", "tfa", "TFA", "speaker", "i2c", "aud_gpio"):
@@ -352,7 +355,7 @@ class AudioMicPatchTests(unittest.TestCase):
 class AudioUcmTests(unittest.TestCase):
     def test_mobile_package_installs_ucm_files(self):
         recipe = (MOBILE / "APKBUILD").read_text()
-        self.assertIn("pkgrel=6\n", recipe)
+        self.assertIn("pkgrel=7\n", recipe)
         self.assertIn("\talsa-ucm-conf\n", recipe)
         for name in (UCM_MAIN.name, UCM_HIFI.name, UCM_SPEAKER.name):
             self.assertIn(f"\t{name}\n", recipe)
@@ -387,6 +390,10 @@ class AudioUcmTests(unittest.TestCase):
             "cset \"name='UL1_CH1 ADDA_UL_CH1' 1\"",
             "cset \"name='ADDA_UL_Mux' MTKAIF\"",
             "cset \"name='MISO0_MUX' UL1_CH1\"",
+            "cset \"name='MISO1_MUX' UL1_CH1\"",
+            "cset \"name='PGA1 Volume' 3\"",
+            "cset \"name='MISO1_MUX' UL1_CH2\"",
+            "cset \"name='PGA1 Volume' 0\"",
             "cset \"name='AIF Out Mux' Normal Path\"",
             "cset \"name='UL_SRC_MUX' AMIC\"",
             "cset \"name='PGA_L_Mux' AIN0\"",
@@ -511,7 +518,7 @@ class AudioAmpPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-amp.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-mic.patch\n"),
                         recipe.index("denniz-audio-amp.patch\n"))
-        self.assertIn("pkgrel=23\n", recipe)
+        self.assertIn("pkgrel=24\n", recipe)
 
     def test_amp_patch_files_and_scope(self):
         headers = re.findall(r"^--- (?:a/|/dev/null)", AMP_PATCH.read_text(), re.MULTILINE)
@@ -645,7 +652,7 @@ class AudioSpeakerPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-speaker.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-amp.patch\n"),
                         recipe.index("denniz-audio-speaker.patch\n"))
-        self.assertIn("pkgrel=23\n", recipe)
+        self.assertIn("pkgrel=24\n", recipe)
 
     def test_speaker_patch_files_and_scope(self):
         added_headers = re.findall(r"^\+\+\+ b/([^\t\n]+)", SPEAKER_PATCH.read_text(), re.MULTILINE)
@@ -908,7 +915,7 @@ class AudioI2S3ClkPatchTests(unittest.TestCase):
                         recipe.index("denniz-audio-micbias.patch\n"))
         self.assertLess(recipe.index("denniz-audio-micbias.patch\n"),
                         recipe.index("denniz-i2c8-ap.patch\n"))
-        self.assertIn("pkgrel=23\n", recipe)
+        self.assertIn("pkgrel=24\n", recipe)
 
     def test_clk_patch_touches_only_the_card_driver(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", CLK_PATCH.read_text(), re.MULTILINE)
