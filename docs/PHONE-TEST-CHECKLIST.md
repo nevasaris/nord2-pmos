@@ -1507,6 +1507,236 @@ Audio next blocker: AIN0 capture returns an all-zero stream despite the UCM rout
 
 **Proven on build-host.example.invalid/PC:** offline build, `make verify`, 63 kernel/DT checks and 77 audio checks, and QEMU R13->R14 upgrade/boot/rollback/R13 boot. **Proven on the phone on 2026-12-29:** package upgrade, phone-built boot image hash, recovery-only flash and boot, `Playback_1`/`Capture_1` enumeration, audio module autoload, UCM files installed and parsed, UCM batch apply/disable, 1 s mute-only `Playback_1` open with exit 0 and outputs `Open`, 1 s `Capture_1` open with exit 0, and mixer restore off/`Open`. **Still unproven:** usable AIN0 microphone audio (capture was all zeros), audible silence (not listened to remotely), codec gain/micbias/mic-type defaults, and any output to speakers/earpiece/headphone/headset (no TFA9874 driver or `tfa98xx.cnt`).
 
+## 15. R15: mic MTKAIF calibration, TFA9874 amp/I2S3 speaker link, Speaker UCM and optional private container built, QEMU-tested (2026-12-29)
+
+R15 is kernel `linux-oneplus-denniz-7.3.3-r18`, `oneplus-denniz-mobile-0.1-r5` and the optional private `firmware-oneplus-denniz-tfa-private-1-r0` (container `/usr/lib/firmware/tfa98xx.cnt`, mode 0600 root:root). It adds the MT6359 capture fix (`mediatek,mic-type-0 = <1>` ACC plus MTKAIF protocol 2/MISO phase calibration), the TFA9874 driver (tfa9865 module with `nxp,tfa9874`, `tfa98xx.cnt` request, without the container the codec refuses DAPM power-up and skips AMPE writes), the two i2c8 TFA9874 nodes and AFE I2S3 `I2S3 Speaker` link, and the `Speaker` UCM verb/file. The default `HiFi` verb, `Mute Playback` and `Mic` are unchanged; `Speakers Switch`, `I2S3_CH1 DL1_CH1` and `I2S3_CH2 DL1_CH2` are off and all MT6359 outputs stay `Open` until the supervised `Speaker` verb is enabled. **Phone not touched in this worker.**
+
+| R15 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, commit `REWRITTEN-COMMIT`, clean, `make image` |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r15/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; use 15b) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r15/upgrade-from-r14` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `linux-oneplus-denniz-7.3.3-r18.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `oneplus-denniz-mobile-0.1-r5.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `firmware-oneplus-denniz-tfa-private-1-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `/usr/lib/firmware/tfa98xx.cnt` SHA-256 / SHA-512 | `LOCAL-ARTIFACT-DIGEST` / `LOCAL-ARTIFACT-DIGEST` (matches recipe pin) |
+| `upgrade/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback kernel `7.3.3-r15.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback `oneplus-denniz-mobile-0.1-r4.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `rollback/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Signing key | same as R8–R14: `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
+| Kernel `Image` inside, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| **Way back:** what `recovery` holds before 15c | the R14 phone image `LOCAL-ARTIFACT-DIGEST` (`r14-boot.img` saved in the R14 session; R14 artifact `boot.img` is `3db4f595…`, QEMU only) |
+
+Checked on build-host.example.invalid/PC, 2026-12-29 (no phone contact):
+
+| Check | Result |
+| --- | --- |
+| `make check` / `make test` | `make check` pass. `make test`: 184 run, OK (8 skipped; whole-tree touch comparison needs `DENNIZ_TOUCH_BASE`/`DENNIZ_TOUCH_NEW`) |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | Pass; artifact files match `SHA256SUMS`; boot image `verify-recovery-image.py` pass; root GPT UUIDs match cmdline; kernel release `7.3.3-oneplus-denniz`; initramfs `dm_mod`; rootfs nura modules; storage config; matched Denniz pair; kernel DT display/touch rows 0-1679, 30 Hz, 3.0 V supply, no GPU table; `e2fsck` clean; packages `linux-oneplus-denniz 7.3.3-r18`, `device-oneplus-denniz 0.5-r0`, `oneplus-denniz-mobile 0.1-r5`, `mesa 999926.3.3-r0`, phosh/phoc/pipewire/wireplumber, 824 total; Panfrost/Mali-G77; FT3518 driver; first boot SSH/NetworkManager on, touch blocked, shell off, suspend masked, LVTS mode 3; rescue key/root locked/private Wi-Fi calibration |
+| Build provenance | Clean committed snapshot `REWRITTEN-COMMIT`; `linux-oneplus-denniz 7.3.3-r18` built from that snapshot before the successful image run `EXAMPLE-BUILD-ID` (same clean source; device/mobile rebuilt there, firmware-private and mesa reused from R14 work with matching input/toolchain digest and same phone-trusted key; manifest lists every APK SHA-256). The optional tfa container APK was built separately from the private staged `tfa98xx.cnt` in `build-host.example.invalid:~/nord2-work/denniz-pipeline-r15/private/tfa-build` and added to the private package/APKINDEX with the same key; it is **not** committed, not in the base image, and only in the upgrade bundle |
+| Built kernel and DT | `check/check_r15.py` 63/63 pass (`~/nord2-work/denniz-pipeline-r15/check/check.log`, run with a freshly compiled host dtc after the handoff dtc lacked its musl loader): touch `clock-div = 1`; R9 display connector/FIFO strings; 8 `thermal-idle` maps `0 75` and `75 100`; 18 zones with `battery-thermal` 40000/3000 and 17 LVTS `trip-charge` 55000/5000 mapped to `mp2650-charge`; `charger@5c` mps,mp2650 under `i2c11`; charge policy symbols/messages |
+| Audio/DT/module/UCM/container checks | `check/check_audio.py` 112/112 pass (`~/nord2-work/denniz-pipeline-r15/check/audio-check.log`): sound node compatible/model/platform phandle and 8 pinctrl states `aud_clk_mosi_off/on`, `aud_dat_mosi_off/on`, `aud_dat_miso_off/on`, `aud_gpio_i2s3_off/on`, no `sound-dai`; no vendor accdet/speaker_amp/CS35L41/et7480/camera_main_two@37/chopin; `audio-codec` has `mediatek,mic-type-0 = <1>` (ACC); i2c8 `okay` with `tfa9874@34` (`Speaker Right`, reset GPIO 111) and `tfa9874@37` (`Speaker Left`, reset GPIO 148), both `nxp,tfa9874`; config `CONFIG_SND_SOC_MT6359=m`, `CONFIG_SND_SOC_MT6893_MT6359_DENNIZ=m`, `CONFIG_SND_SOC_TFA9865=m`, MT8192=m, TFA9879/TFA989X/CS35L41/MT6359_ACCDET/chopin off; linux APK signed by phone-trusted key, carries `snd-soc-mt6359.ko` (platform alias, MTKAIF calibration helpers), `snd-soc-tfa9865.ko` (`nxp,tfa9874`, `tfa98xx.cnt`, `request_firmware`, speaker profile, matching vermagic) and `mt6893-mt6359-denniz.ko` (`I2S3 Speaker`, `Speakers Switch`, `Playback_1`, `Capture_1`, DL1/UL1, Built-In Mic/AIN0, mtkaif calibration/protocol, no Receiver/Headphone/LINEOUT, matching vermagic); AFE module exposes `ADDA_DL_CH1`/`UL1_CH1`/`I2S3_CH1`; mobile APK signed by phone-trusted key, depends `alsa-ucm-conf`, installs conf.d + `HiFi.conf` + `Speaker.conf`; conf.d lists both HiFi and Speaker suffix files; HiFi keeps HP/RCV/LOL `Open`, Mute Playback/Mic and AIN0 path unchanged, no Speaker/Earpiece route; Speaker.conf has `SectionDevice."Speaker"` with `I2S3_CH1 DL1_CH1=1`, `I2S3_CH2 DL1_CH2=1`, `Speakers Switch=1`, off in disable sequence, `PlaybackPCM hw:${CardId},0`, HP/RCV/LOL Open, no CapturePCM; tfa firmware APK signed by same key, only `.PKGINFO` + `/usr/lib/firmware/tfa98xx.cnt` mode 0600 root:root, SHA-256/SHA-512 match staged file and recipe pin |
+| QEMU: R14, upgrade, R15 boot, rollback, R14 boot | Pass (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r15/vm-upgrade-r14r15/upgrade-test.log`). Base R14 artifact image; bundle `upgrade-from-r14` hash-verified; dry run lists exactly `(1/2) Upgrading linux-oneplus-denniz (7.3.3-r15 -> 7.3.3-r18)` and `(2/2) Upgrading oneplus-denniz-mobile (0.1-r4 -> 0.1-r5)`, then `(1/1) Installing firmware-oneplus-denniz-tfa-private (1-r0)`; R15 installed `7.3.3-r18` + `0.1-r5` + `firmware-oneplus-denniz-tfa-private-1-r0`, modules `snd-soc-tfa9865.ko`, `snd-soc-mt6359.ko`, `mt6893-mt6359-denniz.ko`, UCM `Speaker.conf` + conf.d Speaker verb, container `/usr/lib/firmware/tfa98xx.cnt` `600 root:root` sha256 `635300fb…`; `/boot/boot.img` went `3db4f595…` → `07c0dd3b…`; R15 boots again with the same boot image; rollback restores `7.3.3-r15` + `0.1-r4`, removes firmware package/container and `Speaker.conf`, boot image back to `3db4f595…`; R14 boots again and `/etc/apk/world` is unchanged. QEMU uses a plain Linux 7.3.3 kernel with no modules and proves package upgrade/rollback only |
+
+### 15a. Install the packages and optional container
+
+**OWNER OK.** Phone part `[unverified]`. **Stop limits: 60 °C SoC, 42 °C battery**, +10 °C from start, >5 °C/s, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel warning, any I2C/PMIC/codec/ASoC/tfa error, log flood, unexpected reset, swelling/smell/hissing, display flicker or touch loss. Phone cool, out of its case, attended, on a non-flammable surface. Pre-state on the phone: R14 `7.3.3-r15`, mobile `0.1-r4`, `/boot/boot.img` `801ae24f…`, renderer `gpu`, touch on, no `firmware-oneplus-denniz-tfa-private` and no `/usr/lib/firmware/tfa98xx.cnt`.
+
+```sh
+# on the PC
+export PHONE='<login>@172.16.42.1'
+S=$(mktemp -d "$HOME/denniz-r15-session.example"); cd "$S"
+rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r15/upgrade-from-r14/ r15/
+sha256sum r15/SHA256SUMS; (cd r15 && sha256sum -c SHA256SUMS)
+cp ~/nord2-work/denniz-r14-session.*/r14-boot.img . && sha256sum r14-boot.img
+chmod -R u+w r15
+tar -C r15 -cf - . | ssh "$PHONE" 'mkdir /tmp/nord2-example-17 && tar -C /tmp/nord2-example-17 -xf -'
+# on the phone, as root (sudo -s)
+test ! -e /root/nord2-example-17 && cp -r /tmp/nord2-example-17 /root/nord2-example-17
+cd /root/nord2-example-17 && sha256sum -c SHA256SUMS
+cmp builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY OK
+sha256sum /boot/boot.img
+test ! -e /usr/lib/firmware/tfa98xx.cnt && ! apk info -e firmware-oneplus-denniz-tfa-private >/dev/null 2>&1 && echo PRE-R14-OK
+denniz-ui stop
+U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-17/upgrade linux-oneplus-denniz oneplus-denniz-mobile"
+$U -s | tail -5
+$U
+F="apk add --repositories-file /dev/null -X /root/nord2-example-17/upgrade firmware-oneplus-denniz-tfa-private"
+$F -s | tail -3
+$F
+sync
+apk info -v 2>/dev/null | grep -E 'linux-oneplus-denniz|oneplus-denniz-mobile|firmware-oneplus-denniz-tfa-private'
+stat -c '%a %U:%G' /usr/lib/firmware/tfa98xx.cnt; sha256sum /usr/lib/firmware/tfa98xx.cnt
+sha256sum "$(modinfo -n edt_ft5x06)"
+install -m 644 /boot/boot.img /tmp/nord2-example-18.img
+```
+
+- **Expected:** `SHA256SUMS` `bfca4926…`, every file `OK`, `KEY OK`, `/boot/boot.img` `801ae24f…` before upgrade, `PRE-R14-OK`; simulation lists exactly `(1/2) Upgrading linux-oneplus-denniz (7.3.3-r15 -> 7.3.3-r18)` and `(2/2) Upgrading oneplus-denniz-mobile (0.1-r4 -> 0.1-r5)`; firmware add simulation lists `(1/1) Installing firmware-oneplus-denniz-tfa-private (1-r0)`. Afterwards `7.3.3-r18`, `0.1-r5` and `firmware-oneplus-denniz-tfa-private-1-r0`, container `600 root:root` sha256 `635300fb…`, touch driver `db23180b…`. Renderer stays `gpu`. Stop on a hash mismatch, missing `KEY OK`, missing container, other package count or any apk error; rollback 15e.
+
+### 15b. Check the boot image on the PC
+
+No restart between 15a and 15c.
+
+```sh
+# on the PC, in $S
+scp "$PHONE:/tmp/nord2-example-18.img" r15-boot.img
+ssh "$PHONE" sha256sum /tmp/nord2-example-18.img; sha256sum r15-boot.img
+python3 verify-recovery-image.py r15-boot.img
+ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
+ids r15-boot.img > new.ids; ids r14-boot.img > old.ids
+test -s new.ids && cmp new.ids old.ids && echo SAME
+unpack_bootimg --boot_img r15-boot.img --out unpacked >/dev/null
+gzip -dc unpacked/kernel | sha256sum
+```
+
+- **Expected:** equal phone/PC hashes, `PASS`, `SAME`, kernel `6ff2f6d0…` from the table; write down the new `r15-boot.img` hash. Stop if any of the four is missing; do 15e.
+
+### 15c. Flash `recovery`, then read-only boot, system and audio checks (no writes, no playback, no capture)
+
+**OWNER OK, separately.** Enter fastboot and check the device with the first four commands of step 3, then:
+
+```sh
+fastboot getvar partition-size:recovery     # 8000000, with or without 0x
+fastboot flash recovery r15-boot.img
+fastboot reboot recovery
+```
+
+After SSH is back, wait a minute, then run **read-only** checks:
+
+```sh
+# on the phone
+uname -r; uname -v
+apk info -v 2>/dev/null | grep -E 'linux-oneplus-denniz|oneplus-denniz-mobile|firmware-oneplus-denniz-tfa-private'
+sudo dmesg | grep denniz-lkfb
+ls /sys/class/drm
+denniz-ui status
+systemctl is-enabled denniz-ui denniz-touch
+sudo journalctl -b -u denniz-ui --no-pager | grep -E 'renderer gpu|phoc' | tail -5
+cat /proc/interrupts | grep panfrost-job
+sudo dmesg | grep -iE 'ft3518 id|edt_ft5x06' | tail
+for z in /sys/class/thermal/thermal_zone*; do
+    printf '%s %s temp=' "$z" "$(cat "$z/type")"; cat "$z/temp"
+done
+for c in /sys/class/thermal/cooling_device*; do
+    printf '%s type=' "$c"; cat "$c/type"
+    printf 'max='; cat "$c/max_state"; printf 'cur='; cat "$c/cur_state"
+done
+P=/sys/class/power_supply/mp2650-charger
+G=/sys/class/power_supply/bq28z610-0
+cat "$P/charge_behaviour" "$G/status" "$G/current_now" "$G/voltage_now" "$G/temp"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+dmesg | grep -iE 'mp2650|battery-thermal'
+
+# read-only R15 audio enumeration only: no mixer writes, no UCM set, no module loads, no playback/capture/output routing
+cat /proc/asound/cards
+cat /proc/asound/pcm
+aplay -l
+arecord -l
+lsmod | grep -E 'snd|mt6359|mt6893|tfa'
+ls -l /usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/ /usr/share/alsa/ucm2/OnePlus/Denniz/
+ls -l /usr/lib/firmware/tfa98xx.cnt; stat -c '%a %U:%G' /usr/lib/firmware/tfa98xx.cnt; sha256sum /usr/lib/firmware/tfa98xx.cnt
+cat /sys/bus/platform/devices/mt6359-sound/modalias 2>&1
+ls -l /sys/bus/platform/devices/mt6893_mt6359_denniz 2>&1; ls -l /sys/bus/platform/drivers/mt6893_mt6359_denniz /sys/bus/platform/drivers/mt6359-sound 2>&1
+ls /sys/firmware/devicetree/base/sound; cat /sys/firmware/devicetree/base/sound/compatible 2>&1; echo
+cat /sys/firmware/devicetree/base/sound/model 2>&1; echo
+cat /sys/firmware/devicetree/base/sound/pinctrl-names 2>&1; echo
+ls /sys/firmware/devicetree/base/pwrap@10026000/mt6359-pmic/audio-codec 2>&1
+cat /sys/firmware/devicetree/base/pwrap@10026000/mt6359-pmic/audio-codec/mediatek,mic-type-0 2>&1 | od -An -tx1
+cat /sys/firmware/devicetree/base/i2c8@11D04000/status 2>&1; echo
+ls /sys/firmware/devicetree/base/i2c8@11D04000/ | grep -i tfa
+sudo dmesg | grep -iE 'snd|sound|audio|mt6359|mt6893|tfa|i2s3|afe|asoc'
+# read-only mixer content only; do NOT run amixer sset/set/cset during this pass
+amixer -c 0 contents 2>&1
+```
+
+- **Expected boot/system:** kernel `7.3.3-oneplus-denniz` with the new build time; packages `7.3.3-r18`, `0.1-r5` and firmware 1-r0; container `/usr/lib/firmware/tfa98xx.cnt` `600 root:root` sha256 `635300fb…`; `denniz-lkfb: right half FIFO levels copied from the left half`; `card0-DSI-1`; touch on, 7 controllers armed; shell active, at boot enabled, renderer `gpu`; journal `renderer gpu on /dev/dri/card0`; `panfrost-job` rises. Temps below **60 °C SoC / 42 °C battery**.
+- **Expected charge/thermal:** 18 zones (`battery-thermal` 40000/3000, 17 LVTS 55000/5000 mapped to charger); 8 `idle-cpu*` and `mp2650-charge` max 1 cur 0; `charge_behaviour` `[auto] inhibit-charge`; `0x08` reads `0x16`; no mp2650/battery-thermal error.
+- **Expected audio (phone result unproven):** card 0 `mt6893_mt6359_denniz`, `Playback_1` hw:0,0 and `Capture_1` hw:0,1; `lsmod` has `snd_soc_mt6359`, `mt6893_mt6359_denniz`, `snd_soc_mt8192_afe` and `snd_soc_tfa9865` autoloaded; UCM conf.d + `HiFi.conf` + `Speaker.conf` installed; container file present; DT sound has compatible/model, 8 `pinctrl-names` including `aud_gpio_i2s3_off`/`aud_gpio_i2s3_on`; audio-codec `mic-type-0` is `01`; i2c8 `okay` with `tfa9874@34`/`tfa9874@37`; dmesg shows both `tfa9865` addresses bound/container loaded and **no** I2C/PMIC/codec/ASoC/tfa error; read-only `amixer -c 0 contents` shows `Speakers Switch` off, `I2S3_CH1 DL1_CH1` off, `I2S3_CH2 DL1_CH2` off, `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, `PGA_L_Mux None`, `ADC_L_Mux Idle`, all output switches off. **Listen for complete silence:** any pop, click, tone, buzz, rattle or hiss is unexpected — stop and roll back. If `tfa9874` nodes, `Speaker.conf` or controls are missing, or any I2C/ASoC/tfa error appears, record dmesg and stop; do not force-load, do not write mixer controls and do not change routing in this pass.
+- **Stop when:** fastboot error, wrong/lost boot, no SSH after 3 minutes, kernel warning/oops, any I2C/sound/MT6359/TFA/ASoC error, any unexpected sound, temperature over limits, missing touch, Phosh not active/enabled, renderer not `gpu`, display flicker, missing cooling/policy nodes or wrong `0x08`. Then 15e.
+
+### 15d. Supervised 1 s mic capture, then tiny 0.25 s -34 dBFS speaker tone under UCM `Speaker` (owner pre-approved)
+
+**OWNER OK (pre-approved for the R15 supervised test). RUN DATE TBD.** Stop limits **60 °C SoC / 42 °C battery**, +10 °C from start, >5 °C/s, unreadable/frozen sensor 10 s, SSH loss 15 s, any kernel warning/oops, any I2C/PMIC/codec/ASoC/tfa error, log flood, reset, swelling/smell/hiss, display flicker or touch loss. Start cool (< 40 °C SoC, < 35 °C battery), out of its case, attended, on a non-flammable surface. Keep `denniz-ui` and thermal loop open. Amp/speaker route is off by default; this pass writes mixer controls only through the guarded sequence below. Never select `Audio Playback`/`Voice Playback`; never play full-scale or a music file.
+
+1. **Read-only UCM parser check:** `alsaucm -c mt6893_mt6359_d list` (no writes). Expect verb `HiFi` and `Speaker`, device `Speaker`.
+2. **1 s mic capture (AIN0):**
+   ```sh
+   # on the phone, as root
+   export SYSTEMD_PAGER=cat PAGER=cat
+   printf 'set _verb HiFi\nset _enadev Mic\n' | alsaucm -b -c mt6893_mt6359_d
+   timeout 4 arecord -D hw:0,1 -f S16_LE -r 48000 -c 1 -d 1 /tmp/nord2-example-19
+   echo "arecord rc=$?"
+   ls -l /tmp/nord2-example-19; sha256sum /tmp/nord2-example-19
+   od -An -v -tx2 -j 44 /tmp/nord2-example-19 | tr ' ' '\n' | grep -v -e '^$' -e '^0000$' | wc -l
+   amixer -c 0 cset name='UL1_CH1 ADDA_UL_CH1' 0
+   amixer -c 0 cset name='UL1_CH2 ADDA_UL_CH2' 0
+   amixer -c 0 cset name='PGA_L_Mux' None
+   amixer -c 0 cset name='ADC_L_Mux' Idle
+   ```
+   **Expected:** `arecord rc=0`, ~96044-byte 48 kHz mono WAV, and the nonzero 16-bit sample count **> 0** (R15 mic fix; all-zero is failure). No speaker output, no playback of the file, no dmesg error. If capture fails or is all-zero, record the count and stop; do not proceed to the tone. After restore, read-only `amixer -c 0 sget 'PGA_L_Mux'` is `None` and `ADC_L_Mux` is `Idle`.
+3. **Tiny tone, only after capture and read-only checks are clean.** On the PC generate the exact 0.25 s, 48 kHz, stereo S16_LE, 440 Hz, -34 dBFS peak, 5 ms linear fade raw file (12000 frames, peak 655):
+   ```sh
+   python3 - <<'EOF'
+   import math, struct
+   with open('r15-tone.raw','wb') as f:
+       for i in range(12000):
+           env=min(1.0, i/240.0, (11999-i)/240.0)
+           s=int(round(655*math.sin(2*math.pi*440*i/48000)*env))
+           f.write(struct.pack('<hh', s, s))
+   EOF
+   sha256sum r15-tone.raw   # 2a2479afa6048532f473e8bfd0076aa94eb0948414647c3e368b86bf0bee1f31
+   scp r15-tone.raw "$PHONE:/tmp/nord2-example-20.raw"
+   ssh "$PHONE" sha256sum /tmp/nord2-example-20.raw
+   ```
+   Then on the phone, as root, enable only the new UCM `Speaker` verb/device in a batch, confirm read-only that only `I2S3_CH1 DL1_CH1`, `I2S3_CH2 DL1_CH2` and `Speakers Switch` changed (HP/RCV/LOL remain `Open`), play exactly one burst, and listen from 20 cm for a quiet 440 Hz tone:
+   ```sh
+   printf 'set _verb Speaker\nset _enadev Speaker\n' | alsaucm -b -c mt6893_mt6359_d
+   amixer -c 0 contents 2>&1 | grep -E "Speaker|I2S3|HP Mux|RCV Mux|LOL Mux"
+   timeout 2 aplay -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 /tmp/nord2-example-20.raw
+   echo "aplay rc=$?"
+   ```
+   **Expected:** one quiet ~0.25 s 440 Hz tone, `aplay rc=0`, no error. Any pop, click, buzz, rattle, hiss, DC thump, unusual voice-coil travel, error or >10 °C rise is a stop. Total audible-risk time ≤5 s per attempt and ≤10 s per session. Immediately re-check temperatures, `dmesg`, display (no flicker, `denniz-ui status` renderer gpu, LKFB no error) and touch (`evtest`/tap-slide check, 7 controllers armed); temps must stay below limits.
+4. **Explicit restore (do not rely on `_disdev` in a new process):**
+   ```sh
+   amixer -c 0 cset name='Speakers Switch' 0
+   amixer -c 0 cset name='I2S3_CH1 DL1_CH1' 0
+   amixer -c 0 cset name='I2S3_CH2 DL1_CH2' 0
+   amixer -c 0 cset name='HP Mux' Open
+   amixer -c 0 cset name='RCV Mux' Open
+   amixer -c 0 cset name='LOL Mux' Open
+   ```
+   Confirm read-only `amixer -c 0 contents`: `Speakers Switch`/`I2S3_CH*` off, `HP/RCV/LOL` `Open`, amp route off/power-down, no dmesg error, display/touch/temps normal; then close the session. If anything is wrong, disconnect USB, do not write, and roll back via 15e; never a plain `reboot`. Do not leave speakers routed or the amplifier enabled between tests.
+
+### 15e. Back to R14
+
+**OWNER OK.** Package part `[QEMU]`, flash `[unverified]`. If R15 does not start, flash the saved R14 phone recovery image `r14-boot.img` (`801ae24f…`) first using the existing fastboot/recovery route; the rootfs modules are replaced by this package rollback once SSH returns.
+
+1. On the phone, as root:
+   ```sh
+   denniz-ui stop
+   cp /etc/apk/world /root/nord2-example-34
+   echo y | apk add --repositories-file /dev/null -X /root/nord2-example-17/rollback linux-oneplus-denniz=7.3.3-r15 oneplus-denniz-mobile=0.1-r4
+   echo y | apk del firmware-oneplus-denniz-tfa-private
+   cp /root/nord2-example-34 /etc/apk/world
+   sync; sha256sum /boot/boot.img       # expected LOCAL-ARTIFACT-DIGEST, the R14 phone image
+   test ! -e /usr/lib/firmware/tfa98xx.cnt && test ! -e /usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf && echo R14-FILES-OK
+   ```
+   Rollback package hashes: `linux-oneplus-denniz-7.3.3-r15.apk` `6e73794e…`, `oneplus-denniz-mobile-0.1-r4.apk` `e8a6ce56…`; the tfa container package is removed and its file and `Speaker.conf` disappear.
+2. Enter fastboot and check the device as in step 3; without SSH use the power button and boot menu. On the PC, in `$S`:
+   ```sh
+   sha256sum r14-boot.img               # LOCAL-ARTIFACT-DIGEST
+   fastboot flash recovery r14-boot.img
+   fastboot reboot recovery
+   ```
+
+**Proven on build-host.example.invalid/PC:** offline build, `make verify`, 63 kernel/DT checks and 112 audio/DT/module/UCM/container checks, and QEMU R14->R15 upgrade/boot/rollback/R14 boot. **Unproven until the phone runs 15a–15d:** phone-built boot image, install and recovery-only flash, read-only enumeration and `tfa9865` both-addresses bind/container load with no error, nonzero microphone capture after the MTKAIF/mic-type fix, audible 0.25 s -34 dBFS level/tone, container protection settings, GPIO 148 display/touch coexistence, and complete silence/restore after the tone.
+
 ## Known gaps
 
 - **The login name is not in the repo.**
