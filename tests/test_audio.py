@@ -1061,5 +1061,28 @@ class AudioR18DocTests(unittest.TestCase):
         self.assertIn("## 21. R18", checklist)
 
 
+
+class AudioR19DocTests(unittest.TestCase):
+    def test_document_records_the_r19_dcc_mic_fix_and_phone_plan(self):
+        text = DOC.read_text()
+        for marker in (
+            "R19",
+            "DCC",
+            "Mic1TypeDCCMode",
+            "GetMicDeviceMode",
+            "MISO1_MUX",
+            "PGA1 Volume",
+            "18 dB",
+            "60 °C",
+            "42 °C",
+            "make verify",
+            "unproven",
+        ):
+            self.assertIn(marker, text)
+        checklist = (REPO / "docs/PHONE-TEST-CHECKLIST.md").read_text()
+        self.assertIn("## 22. R19", checklist)
+        self.assertIn("builtin_Mic_Mic1", checklist)
+        self.assertIn("mic-type-0", checklist)
+
 if __name__ == "__main__":
     unittest.main()

@@ -2408,6 +2408,91 @@ Preconditions: phone on R17 `7.3.3-r22`, mobile `0.1-r6`, device `0.5-r0`, `firm
 
 **Remaining blockers:** AIN0 capture still returns all-zero samples in both R18 attempts (nonzero=0, peak=0, RMS=0, identical all-zero WAV hash) with the R18 2500 mV micbias and a correctly applied UCM `Mic` route; the speaker tone ran cleanly and was heard by the owner on the repeat, with `I2S3` MCLK enabled and both TFA9874s at ID `0c 74`. Whether the tone is distorted on measurement, the actual SPL, and container protection settings remain unmeasured; rollback was not run on the phone (R17 rollback packages remain in `/root/nord2-example-44/rollback`).
 
+## 22. R19: DCC microphone type and vendor UCM route/gain, built, verified and QEMU-tested (2026-12-29; phone plan in 22b)
+
+R19 is `linux-oneplus-denniz-7.3.3-r24` and `oneplus-denniz-mobile-0.1-r7` (device `0.5-r0` and optional `firmware-oneplus-denniz-tfa-private-1-r0` unchanged). It fixes the AIN0 microphone **type** using the handset's own vendor HAL evidence: the stock ODM audio config and vendor `audio.primary.mt6893.so` default Mic1 to **DCC** (`GetMicDeviceMode(0)=2` -> `Mic1TypeDCCMode` -> `Mic_Type_Mux_0 = DCC`), not ACC; mainline `mt6359.c` only enables `DCC_CLK`/50 kHz clock and the preamp DCC enable for `MIC_TYPE_MUX_DCC`. The board analog mic is confirmed by `IsAudioSupportFeature(1)` false (`MTK_PLATFORM=MT6889`) selecting `amic_proj` (Knowles SPH1642), while `dmic_proj` is the digital variant. The ODM `builtin_Mic_Mic1` path also sets both `MISO0_MUX` and `MISO1_MUX` to `UL1_CH1`, and the vendor codec defaults `PGA1` gain to index `3` (18 dB); R19 mirrors both in the UCM `Mic` device. **Phone not touched in this worker:** no contact, install, flash, reboot, playback, recording or push.
+
+### 22a. Offline build, checks, bundle and QEMU (PC and build-host.example.invalid, no phone contact)
+
+Local checkout commands (gitignored `pipeline.conf` points to the R19 root; no phone target):
+
+```sh
+make check
+make test
+make verify BUILD=EXAMPLE-BUILD-ID
+```
+
+On build-host.example.invalid:
+
+```sh
+R19=$HOME/nord/denniz-pipeline-r19; A=$R19/artifacts/EXAMPLE-BUILD-ID
+python3 $R19/check/check_r19.py "$A/boot.img" "$A/kernel.config" $R19/check
+python3 $R19/check/r19_audio.py $R19/check "$A/kernel.config" \
+  $R19/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r24.apk \
+  $R19/work/packages/edge/aarch64/oneplus-denniz-mobile-0.1-r7.apk \
+  $HOME/nord/denniz-pipeline-r16/upgrade-from-r15/upgrade/aarch64/firmware-oneplus-denniz-tfa-private-1-r0.apk
+python3 $R19/check/compare.py $HOME/nord/denniz-pipeline-r18/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r23.apk \
+  $R19/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r24.apk
+python3 $R19/qemu-upgrade-test-r19.py LOCAL-ARTIFACT-DIGEST
+```
+
+Built from clean committed HEAD `REWRITTEN-COMMIT` with a clean snapshot (`dirty: false`); the new pipeline root was seeded with the existing phone-trusted `builder@local-example.rsa` key in `work/config_abuild` and `work/config_apk_keys` before the build, so packages and local APKINDEX are signed with that key. Result:
+
+| R19 host artifact | Value |
+| --- | --- |
+| Build ID / commit | `EXAMPLE-BUILD-ID` / `REWRITTEN-COMMIT`, clean, `make image` |
+| Host artifact directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r19/artifacts/EXAMPLE-BUILD-ID` |
+| `linux-oneplus-denniz-7.3.3-r24.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (signed by phone-trusted key) |
+| `oneplus-denniz-mobile-0.1-r7.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (signed by phone-trusted key) |
+| `device-oneplus-denniz-0.5-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `mesa-999926.3.3-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `firmware-oneplus-denniz-private-1-r1.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (host/QEMU-only; phone image generated at install) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Kernel `Image` SHA-256 (unpacked from `boot.img`) | `LOCAL-ARTIFACT-DIGEST`; release `7.3.3-oneplus-denniz` |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` (only `mic-type-0` changed to 3 vs R18) |
+| Upgrade bundle | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r19/upgrade-from-r18` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `upgrade/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (linux `7.3.3-r24`, mobile `0.1-r7`) |
+| `rollback/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (linux `7.3.3-r23`, mobile `0.1-r6`) |
+| Rollback kernel `7.3.3-r23.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (R18 package, phone-trusted key) |
+| Rollback mobile `0.1-r6.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (R18 package, phone-trusted key) |
+| Signing key | `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
+
+Checked on PC/build-host.example.invalid, 2026-12-29 (no phone contact):
+
+| Check | Result |
+| --- | --- |
+| `make check` / `make test` | `make check` PASS. `make test`: 211 run, OK (8 skipped; whole-tree touch comparison needs `DENNIZ_TOUCH_BASE`/`DENNIZ_TOUCH_NEW`); targeted `tests.test_audio` 59 OK |
+| Kernel/DTB build | Full clean package build from committed `REWRITTEN-COMMIT` (all 20 patches applied): `Image`, DTB and modules built; `check_r19.py` extracts Image `LOCAL-ARTIFACT-DIGEST` and DTB `LOCAL-ARTIFACT-DIGEST` from `boot.img`; DTB diff vs R18 is only `audio-codec/mediatek,mic-type-0 = <0x03>` |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | PASS: artifact files match `SHA256SUMS`; boot image `verify-recovery-image.py` PASS; GPT root/boot UUIDs match cmdline; kernel release `7.3.3-oneplus-denniz`; initramfs `dm_mod`; nura rootfs with matching modules; matched Denniz pair; DT display/touch rows 0-1679, 30 Hz, 3.0 V touch supply, no GPU table; `e2fsck` clean; packages linux `7.3.3-r24`, device `0.5-r0`, mobile `0.1-r7`, mesa `999926.3.3-r0`, phosh/phoc/pipewire/wireplumber, 824 total; Panfrost/Mali-G77; FT3518 driver; first boot SSH/NetworkManager on, touch blocked, shell off, suspend masked, LVTS mode 3; rescue key/root locked/private Wi-Fi calibration |
+| `check/check_r19.py` | 83/83 PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r19/check/check.log`): DTB `mic-type-0 = <3>`, micbias 2500 mV, sound pinctrl `aud_gpio_i2s3_off/on`; Image `LOCAL-ARTIFACT-DIGEST`, DTB `LOCAL-ARTIFACT-DIGEST` |
+| `check/r19_audio.py` | 128/128 PASS (`audio-check.log`): DT `mic-type-0 = <3>`, micbias 2500 mV, UCM `MISO1_MUX UL1_CH1` and `PGA1 Volume 3`/0, card/codec/tfa modules, UCM and container checks; both linux and mobile APKs signed by phone-trusted key |
+| Comparison with R18 `7.3.3-r23` | `compare-r18.log`: same 4213 files and 1596 modules; changed only `.PKGINFO`, signature, `boot/dtbs/mediatek/mt6893-oneplus-denniz.dtb` and `boot/vmlinuz` (no module changed: the fix is DT/UCM only); `kernel.config` identical; DTB diff only `mic-type-0`; `compare-mobile.log` only `HiFi.conf`, `.PKGINFO`/signature |
+| QEMU: R18 base, upgrade, R19 boot, rollback, R18 boot | PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r19/vm-upgrade-r19/upgrade-test.log`, sha256 `LOCAL-ARTIFACT-DIGEST`). Base = R18 artifact `EXAMPLE-BUILD-ID` (`7.3.3-r23`, mobile `0.1-r6`, `/boot/boot.img` `53df6a7a…`), prestate installs TFA firmware `1-r0` container `600 root:root` `635300fb…`; bundle hash `9c39a299…` verifies; dry run lists exactly `(1/2) Upgrading linux-oneplus-denniz (7.3.3-r23 -> 7.3.3-r24)` and `(2/2) Upgrading oneplus-denniz-mobile (0.1-r6 -> 0.1-r7)`; after upgrade linux `7.3.3-r24`, mobile `0.1-r7`, device `0.5-r0`, firmware `1-r0`, `/etc/apk/world` unchanged, `/boot/boot.img` `5dbcd8ca…`; R19 boots again with same image; UCM HiFi has `MISO1_MUX UL1_CH1` and `PGA1 Volume 3`; rollback restores linux `7.3.3-r23` + mobile `0.1-r6`, `/boot/boot.img` `53df6a7a…`, UCM HiFi restored without those fields, UCM/container/WirePlumber preserved; R18 boots again. QEMU uses a plain Linux 7.3.3 kernel with no modules and proves package upgrade/rollback/boot only |
+
+### 22b. Supervised phone install and test plan (OWNER OK required; phone untouched here)
+
+Preconditions: phone on R18 `7.3.3-r23`, mobile `0.1-r6`, device `0.5-r0`, `firmware-oneplus-denniz-tfa-private-1-r0`, container `/usr/lib/firmware/tfa98xx.cnt` `600 root:root` sha256 `635300fb…`; cool start below 40 °C SoC / 35 °C battery, out of case on a non-flammable surface; keep `/root/nord2-example-14`, `/root/nord2-example-17`, `/root/nord2-example-39`, `/root/nord2-example-41`, `/root/nord2-example-44`, `r14-boot.img` `801ae24f…`, `r15-boot.img` `78f28d28…`, `r16-boot.img` `3193dd8f…`, `r17-boot.img`, `r18-boot.img` retained. **Stop limits: 60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s rise, unreadable/frozen sensor 10 s, SSH loss 15 s, any kernel warning/oops, any I2C/PMIC/codec/ASoC/tfa error, log flood, unexpected reset, swelling, smell, unusual heat, display flicker, touch loss or any unexpected sound.** On any stop: do not write, unplug USB first (poweroff does not cut power on this phone), use the established bootloader/recovery route; never a plain `reboot` or a `userdata` flash.
+
+1. **Install (OWNER OK)**: copy `r19/` bundle to `/root/nord2-example-49`, verify `SHA256SUMS` `LOCAL-ARTIFACT-DIGEST` on PC and phone, `KEY-OK`; dry-run `U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-49/upgrade linux-oneplus-denniz oneplus-denniz-mobile"` must list exactly both upgrades `7.3.3-r23 -> 7.3.3-r24` and `0.1-r6 -> 0.1-r7`; `denniz-ui stop`, apply, `sync`, record `/boot/boot.img`; check on PC with `verify-recovery-image.py`, equal hash, same partition UUIDs as `r18-boot.img`, unpacked kernel `LOCAL-ARTIFACT-DIGEST` matches artifact; with screen visibly recovering (`fastboot getvar product` `oplus6893`, `is-userspace: no`, `partition-size:recovery` `8000000`): `fastboot flash recovery r19-boot.img`, `fastboot reboot recovery`.
+2. **Read-only first test after SSH is back (as root):** confirm `linux-oneplus-denniz 7.3.3-r24`, mobile `0.1-r7`, device `0.5-r0`, firmware `1-r0`; card 0 `mt6893_mt6359_denniz` with `Playback_1 hw:0,0` and `Capture_1 hw:0,1`; both `5-0034`/`5-0037` bound to `tfa9865`; one non-negative `mtkaif phases X/Y cycles X/Y` line; no kernel warning/error; read-only `amixer -c 0 contents` (`Speakers Switch` off, `I2S3_CH*` off, `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, `PGA_L_Mux None`, `ADC_L_Mux Idle`, `I2S3_HD_Mux Low_Jitter`); `od -An -tx1 /sys/firmware/devicetree/base/pwrap@10026000/mt6359-pmic/audio-codec/mediatek,mic-type-0` must be `00 00 00 03`; display `denniz-lkfb` and `card0-DSI-1`, Phosh renderer `gpu`, touch on, charger `[auto] inhibit-charge`, 18 thermal zones, temps far below limits; complete silence. Any mismatch/error: stop and roll back.
+3. **Supervised 1 s mic capture (OWNER OK, separate step):** apply only the `HiFi` verb + `Mic` device through the batch form (`alsaucm -b /tmp/nord2-example-51 -c mt6893_mt6359_d` with `set _verb HiFi` / `set _enadev Mic`), confirm read-only `PGA_L_Mux AIN0`, `ADC_L_Mux Left Preamplifier`, `UL1_CH1 ADDA_UL_CH1`/`UL1_CH2 ADDA_UL_CH2` on, `ADDA_UL_Mux MTKAIF`, `MISO0_MUX UL1_CH1`, `MISO1_MUX UL1_CH1`, `UL_SRC_MUX AMIC`, `AIF Out Mux Normal Path`, `PGA1 Volume 3`, then:
+   ```sh
+   timeout 4 arecord -D hw:0,1 -f S16_LE -r 48000 -c 1 -d 1 /tmp/nord2-example-52
+   python3 - <<'PY'
+   import wave, struct, math
+   w = wave.open('/tmp/nord2-example-52'); n = w.getnframes(); s = struct.unpack('<%dh' % n, w.readframes(n))
+   nz = sum(1 for x in s if x); peak = max(abs(x) for x in s); rms = math.sqrt(sum(x*x for x in s)/len(s))
+   print('frames', n, 'nonzero', nz, 'fraction', round(nz/n, 4), 'peak', peak, 'rms', round(rms, 1))
+   PY
+   ```
+   **Expected:** `arecord rc=0`, ~96044-byte 48 kHz mono WAV, nonzero fraction > 0 with recorded peak/RMS, no new dmesg error. **Failure reading (still all zero):** record nonzero fraction/peak/RMS, full new dmesg lines (especially `mtkaif phases` and any `mtkaif_chosen_phase` warning), read-only mixer state and codec DAPM debugfs while the stream is open only; do not change gains or mixers beyond the listed sequence; stop. Restore `set _verb HiFi` + disable device and explicit `amixer -c 0 cset name='PGA_L_Mux' None`, `ADC_L_Mux Idle`, `UL1_CH1 ADDA_UL_CH1` 0, `UL1_CH2 ADDA_UL_CH2` 0, `MISO1_MUX UL1_CH2`, `PGA1 Volume 0`; remove `/tmp/nord2-example-52`.
+4. **Restore/rollback (OWNER OK):** after restore confirm outputs off and silence; remove temp files. Rollback to R18: `denniz-ui stop; cp /etc/apk/world /root/nord2-example-64; echo y | apk add --repositories-file /dev/null -X /root/nord2-example-49/rollback linux-oneplus-denniz=7.3.3-r23 oneplus-denniz-mobile=0.1-r6; cp /root/nord2-example-64 /etc/apk/world; sync; sha256sum /boot/boot.img` (must match saved R18 phone image). Never flash `userdata`. If R19 does not boot, flash `r18-boot.img` first, then run package rollback.
+
+**Not proven by the offline build:** whether DCC lifts the all-zero AIN0 capture (strong vendor HAL evidence, but only phone; record the nonzero fraction/peak/RMS), whether AIN0/Mic1 is the main handset microphone and 18 dB PGA gives usable/unclipped level, whether `MISO1_MUX UL1_CH1` is needed for mono ch1 in the AFE; MTKAIF calibration; TFA9874 audible/tone behavior and container protection limits; display/touch/charging/thermal behavior; rollback on the phone (QEMU only); QEMU uses a plain kernel with no modules and proves package upgrade/rollback/boot only.
+
 ## Known gaps
 
 - **The login name is not in the repo.**
