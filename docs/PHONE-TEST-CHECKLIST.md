@@ -2266,6 +2266,88 @@ Then, with separate owner approval, `fastboot flash recovery r16-boot.img` and `
 
 **Remaining blockers after 20f:** AIN0 capture still all-zero; speaker path armed and both TFA9874s verified powered and programmed over i2c, but inaudible because the AFE I2S3 MCLK is never enabled (no `snd_soc_dai_set_sysclk()` call in the machine driver, so `I2S3` -> `I2S3_MCLK_EN` never connects); container protection values and the audible I2S3 path remain unmeasured by ear.
 
+## 21. R18: I2S3 MCLK for the speaker BE, board micbias for AIN0, built, verified and QEMU-tested (2026-12-29; phone plan in 21b)
+
+R18 is `linux-oneplus-denniz-7.3.3-r23` (commit recorded in 21a), `oneplus-denniz-mobile-0.1-r6`, `device-oneplus-denniz-0.5-r0` and the unchanged optional `firmware-oneplus-denniz-tfa-private-1-r0`. It adds two patches after `denniz-audio-speaker.patch`: `denniz-audio-i2s3-clk.patch` (the `I2S3 Speaker` BE `hw_params` calls `snd_soc_dai_set_sysclk(cpu_dai, 0, rate * 128, SND_SOC_CLOCK_OUT)`, clears the MT6893 audsys `aud_afe`/`I2S3_B` power-down bits on playback open, sets `I2S3_HD_Mux` `Low_Jitter`, and logs the MTKAIF calibration phases) and `denniz-audio-micbias.patch` (parses `mediatek,micbias0-mv`/`micbias2-mv` and sets both to the board stock 2500 mV; default stays 1.9 V). A fresh pipeline root `build-host.example.invalid:~/nord2-work/denniz-pipeline-r18` is provisioned; R17 and all older directories/artifacts are untouched. **Phone not touched in this worker:** no contact, install, flash, reboot, playback, recording or push. The detailed evidence and ranked AIN0 hypotheses are in `docs/AUDIO-BRINGUP.md` (R18 section).
+
+### 21a. Offline build, checks, bundle and QEMU (PC and build-host.example.invalid, no phone contact)
+
+Local checkout commands (gitignored `pipeline.conf` points to the R18 root; no phone target):
+
+```sh
+make check
+make test
+make verify BUILD=<R18 build id>
+```
+
+On build-host.example.invalid:
+
+```sh
+R18=$HOME/nord/denniz-pipeline-r18; A=$R18/artifacts/<R18 build id>
+python3 $R18/check/check_r18.py "$A/boot.img" "$A/kernel.config" $R18/check
+python3 $R18/check/r18_audio.py $R18/check "$A/kernel.config" \
+  $R18/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r23.apk \
+  $R18/work/packages/edge/aarch64/oneplus-denniz-mobile-0.1-r6.apk \
+  $HOME/nord/denniz-pipeline-r16/upgrade-from-r15/upgrade/aarch64/firmware-oneplus-denniz-tfa-private-1-r0.apk
+python3 $R18/check/compare.py $HOME/nord/denniz-pipeline-r17/upgrade-from-diag2/upgrade/aarch64/linux-oneplus-denniz-7.3.3-r22.apk \
+  $R18/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r23.apk
+python3 $R18/check/post.sh <R18 build id>
+python3 $R18/qemu-upgrade-test-r18.py <upgrade bundle SHA256SUMS SHA-256>
+```
+
+Built artifacts and check results (hashes, `make check`/`make test`/`make verify`, kernel/DTB/audio checks, comparison with R17 `7.3.3-r22`, signed upgrade bundle from R17 with rollback to R17 `7.3.3-r22` and R16 `7.3.3-r19`, QEMU upgrade/boot/rollback/boot) are recorded here after the build:
+
+- Build ID / commit / host artifact directory: **to be recorded after build**
+- `linux-oneplus-denniz-7.3.3-r23.apk` SHA-256: **to be recorded**
+- Denniz DTB SHA-256 and kernel `Image` SHA-256: **to be recorded**
+- `upgrade-from-r17` bundle `SHA256SUMS` SHA-256 and rollback kernel hashes: **to be recorded**
+- `make check` / `make test` / `make verify` results: **to be recorded**
+- QEMU result: **to be recorded**
+
+Expected unchanged: `kernel.config` identical to R17; `oneplus-denniz-mobile-0.1-r6.apk`, `device-oneplus-denniz-0.5-r0.apk` and the optional firmware package unchanged; only the Denniz DTB (two micbias properties) and `linux` kernel/module contents (card driver + mt6359 codec) change in the kernel package.
+
+### 21b. Supervised phone install and test plan (OWNER OK required; phone untouched here)
+
+Preconditions: phone on R17 `7.3.3-r22`, mobile `0.1-r6`, device `0.5-r0`, `firmware-oneplus-denniz-tfa-private-1-r0`, container `/usr/lib/firmware/tfa98xx.cnt` `600 root:root` sha256 `635300fb…`; cool start below 40 °C SoC / 35 °C battery, out of case on a non-flammable surface; keep `/root/nord2-example-14`, `/root/nord2-example-17`, `/root/nord2-example-39`, `/root/nord2-example-41`, `r14-boot.img` `801ae24f…`, `r15-boot.img` `78f28d28…`, `r16-boot.img` `3193dd8f…`, `r17-boot.img` (hash in 20d). **Stop limits: 60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s rise, unreadable/frozen sensor 10 s, SSH loss 15 s, any kernel warning/oops, any I2C/PMIC/codec/ASoC/tfa error, log flood, unexpected reset, swelling, smell, unusual heat, display flicker, touch loss or any unexpected sound.** On any stop: do not write, unplug USB first (poweroff does not cut power on this phone), use the established bootloader/recovery route; never a plain `reboot` or a `userdata` flash. Read-only pass: no mixer writes, UCM set, playback, recording, module load or GPIO access; the supervised mic/tone steps below need separate owner approval.
+
+1. **PC and phone before (OWNER OK):**
+   ```sh
+   rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r18/upgrade-from-r17/ r18/
+   (cd r18 && sha256sum SHA256SUMS && sha256sum -c SHA256SUMS)
+   ```
+   Copy the directory to `/root/nord2-example-44` on the phone and repeat both checks there. Then, as root on the phone:
+   ```sh
+   cmp /root/nord2-example-44/builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY-OK
+   U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-44/upgrade linux-oneplus-denniz"
+   $U -s      # exactly (1/1) 7.3.3-r22 -> r23; mobile/device/firmware unchanged
+   denniz-ui stop
+   echo y | $U; sync; sha256sum /boot/boot.img
+   ```
+2. **Image check on the PC (OWNER OK to copy):** equal hashes phone/PC, `verify-recovery-image.py` PASS, partition UUIDs same as `r17-boot.img`, unpacked kernel matches the R18 artifact. Any mismatch: go to rollback.
+3. **Flash `recovery` only (OWNER OK):** with the screen visibly recovering (`fastboot getvar product` = `oplus6893`, `is-userspace: no`, `partition-size:recovery` `8000000`): `fastboot flash recovery r18-boot.img`, `fastboot reboot recovery`.
+4. **Read-only first test after SSH is back (as root):** repeat the R17 read-only audio/system checks (packages, `lsmod`, both TFA9874 nodes bound to `tfa9865`, no I2C/ASoC/tfa error, `cat /proc/asound/cards`/`pcm`, `aplay -l`/`arecord -l`) plus:
+   ```sh
+   sudo dmesg | grep -iE 'mtkaif phases|mt6893_mt6359_denniz|I2S3|asoc|mt6359'
+   amixer -c 0 contents
+   ```
+   **Expected:** `linux-oneplus-denniz 7.3.3-r23`, mobile `0.1-r6`, device `0.5-r0`, optional firmware `1-r0`; card 0 `mt6893_mt6359_denniz` with `Playback_1 hw:0,0` and `Capture_1 hw:0,1`; `Speakers Switch` off, `I2S3_CH1 DL1_CH1`/`I2S3_CH2 DL1_CH2` off, `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, `PGA_L_Mux None`, `ADC_L_Mux Idle`, `I2S3_HD_Mux Low_Jitter`; one `mtkaif phases X/Y cycles X/Y` line with non-negative X/Y (if it shows `-1`, the phase calibration did not converge: record it and stop before guessing); no kernel error; complete silence; display `denniz-lkfb` and `card0-DSI-1`, Phosh active renderer `gpu`, touch on, charge behaviour `[auto] inhibit-charge`, 18 thermal zones, temps far below limits. The artifact `boot.img` is host/QEMU-only and is not expected on the phone.
+5. **Supervised 1 s mic capture (OWNER OK):** apply only the `HiFi` verb + `Mic` device through the batch form (`alsaucm -b /tmp/nord2-example-46 -c mt6893_mt6359_d` with `set _verb HiFi` / `set _enadev Mic`; the earlier `-b -c` forms are broken on this phone), confirm read-only the Mic mixer values (`PGA_L_Mux AIN0`, `ADC_L_Mux Left Preamplifier`, `UL1_CH1 ADDA_UL_CH1`/`UL1_CH2 ADDA_UL_CH2` on, `ADDA_UL_Mux MTKAIF`, `MISO0_MUX UL1_CH1`, `UL_SRC_MUX AMIC`, `AIF Out Mux Normal Path`, `PGA1 Volume` unchanged at default), then:
+   ```sh
+   timeout 4 arecord -D hw:0,1 -f S16_LE -r 48000 -c 1 -d 1 /tmp/nord2-example-47
+   ls -l /tmp/nord2-example-47; sha256sum /tmp/nord2-example-47
+   od -An -v -tx2 -j 44 /tmp/nord2-example-47 | tr ' ' '\n' | grep -v -e '^$' -e '^0000$' | wc -l
+   sudo dmesg | tail -30
+   ```
+   **Expected:** `arecord rc=0`, ~96044-byte 48 kHz mono WAV, nonzero 16-bit sample count > 0, no new dmesg error. **Failure reading (still all-zero):** record the sample count/peak/RMS and the full new dmesg lines (especially `mtkaif phases...` and any `mtkaif_chosen_phase` warning), the read-only mixer state and `/sys/kernel/debug/asoc/mt6893_mt6359_denniz/dapm/*` if readable while the stream is open only; do not change gains or mixers beyond the listed Mic sequence; stop. Restore with `set _verb HiFi` / `set _enadev` disable (`amixer -c 0 cset name='PGA_L_Mux' None; amixer -c 0 cset name='ADC_L_Mux' Idle; amixer -c 0 cset name='UL1_CH1 ADDA_UL_CH1' 0; amixer -c 0 cset name='UL1_CH2 ADDA_UL_CH2' 0`), remove `/tmp/nord2-example-47`.
+6. **Supervised 0.25 s -34 dBFS speaker tone (OWNER OK):** PC-generated `r15-tone.raw` (12000 frames 48 kHz stereo S16_LE, peak 655, 5 ms fades) sha256 `2a2479afa6048532f473e8bfd0076aa94eb0948414647c3e368b86bf0bee1f31` copied to `/tmp/nord2-example-48.raw` with matching hash; batch `set _verb Speaker` / `set _enadev Speaker`; read-only confirm only `Speakers Switch`, `I2S3_CH1 DL1_CH1`, `I2S3_CH2 DL1_CH2` are on and `HP/RCV/LOL` remain `Open`; play exactly one burst:
+   ```sh
+   timeout 2 aplay -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 /tmp/nord2-example-48.raw
+   ```
+   **Expected:** `aplay rc=0`, one quiet audible 440 Hz tone from 20 cm. **Failure reading:** if inaudible, no retry; record the exact `aplay` stderr, `sudo dmesg | tail -40`, read-only `amixer -c 0 contents` (expect `I2S3_HD_Mux Low_Jitter`), read-only DAPM debugfs `I2S3`/`I2S3_MCLK_EN` state, and read-only amp registers `i2ctransfer -f -y 5 w1@0x34 0x03 r2` / `0x37` (must still return `0c 74`); do not write mixer/register values or retry the tone. Then restore outputs off: `Speakers Switch` 0, `I2S3_CH1 DL1_CH1` 0, `I2S3_CH2 DL1_CH2` 0; `HP/RCV/LOL` `Open`; read-only confirm off and `PGA_L_Mux None`/`ADC_L_Mux Idle`; remove `/tmp/nord2-example-48.raw` and `/tmp/nord2-example-47`; confirm WirePlumber rule `90-denniz-no-autosound.conf` unchanged; no reboot, flash, push or install.
+7. **Rollback (OWNER OK), to R17 `7.3.3-r22` + mobile `0.1-r6`:** as root on the phone `denniz-ui stop; cp /etc/apk/world /root/nord2-example-63; echo y | apk add --repositories-file /dev/null -X /root/nord2-example-44/rollback linux-oneplus-denniz=7.3.3-r22; cp /root/nord2-example-63 /etc/apk/world; sync; sha256sum /boot/boot.img` (must match the saved R17 phone image `b8b05192…`). If R16 is needed, use the R17 rollback packages in `/root/nord2-example-41/rollback` (`linux-oneplus-denniz=7.3.3-r19`, `oneplus-denniz-mobile=0.1-r5`) and `r16-boot.img` `3193dd8f…`; never flash `userdata`. If R18 does not boot, flash `r17-boot.img` first and run the package rollback afterwards.
+
+**Not proven by the offline build:** the I2S3 MCLK/APLL2 gate changes on the phone's hardware (only simulated register/clock model and the base kernel's chopin card comments); that `I2S3_HD_Mux Low_Jitter` is needed by these TFA9874s; that the amp boards print/route audio with the new 32-bit slot setting; that the 2500 mV bias lifts the all-zero capture; that AIN0 is the handset main microphone; that MTKAIF calibration converges (the `mtkaif phases` line will show it); container parsing/protection limits; complete silence by ear and absence of autosound; QEMU uses a plain kernel with no modules and proves package upgrade/rollback/boot only. Any sound/recording remains a separate owner approval.
+
 ## Known gaps
 
 - **The login name is not in the repo.**

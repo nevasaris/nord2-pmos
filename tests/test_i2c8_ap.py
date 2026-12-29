@@ -167,7 +167,7 @@ class ApBankTests(unittest.TestCase):
         text = PATCH.read_text()
         recipe = (PACKAGE / "APKBUILD").read_text()
         self.assertIn(f"{hashlib.sha512(PATCH.read_bytes()).hexdigest()}  {PATCH.name}\n", recipe)
-        self.assertRegex(recipe, r"denniz-audio-speaker\.patch\n\tdenniz-i2c8-ap\.patch\n\tdenniz_fastboot")
+        self.assertRegex(recipe, r"denniz-audio-speaker\.patch\n\tdenniz-audio-i2s3-clk\.patch\n\tdenniz-audio-micbias\.patch\n\tdenniz-i2c8-ap\.patch\n\tdenniz_fastboot")
         self.assertGreater(int(re.search(r"^pkgrel=(\d+)$", recipe, re.M).group(1)), 21)
         self.assertNotIn("DIAG", recipe)
         self.assertEqual(re.findall(r"^\+\+\+ b/(\S+)", text, re.M), [DRIVER])

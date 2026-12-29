@@ -1,0 +1,126 @@
+--- a/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
++++ b/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
+@@ -32,6 +32,7 @@
+ #include "mt8192-afe-clk.h"
+ #include "mt8192-afe-common.h"
+ #include "mt8192-afe-gpio.h"
++#include "mt8192-reg.h"
+ 
+ #define DRIVER_NAME	"mt6893_mt6359_denniz"
+ #define CARD_NAME	"mt6893_mt6359_denniz"
+@@ -77,6 +78,69 @@
+ 	return 0;
+ }
+ 
++static struct device *mt6893_speaker_afe_dev;
++
++static struct mtk_base_afe *mt6893_afe_from_rtd(struct snd_soc_pcm_runtime *rtd)
++{
++	struct snd_soc_component *cmpnt = snd_soc_rtdcom_lookup(rtd, AFE_PCM_NAME);
++
++	return cmpnt ? snd_soc_component_get_drvdata(cmpnt) : NULL;
++}
++
++/*
++ * Enable the I2S3 MCLK on stream open.  The AFE I2S3 DAPM widget only
++ * connects its I2S3_MCLK_EN / APLL supply when the I2S3 CPU DAI knows the
++ * MCLK rate (mtk_dai_i2s_set_sysclk stores it; 48000 * 128 = 6.144 MHz is
++ * an exact APLL2/32), so call set_sysclk here like the vendor mt6885 card
++ * and the upstream MT8192 RT1015/RT5682 card do.  Then make sure the two
++ * audsys block gates stop being power-down: on MT6893 the clock framework
++ * writes its audsys gates through the shared AFE regmap while that regmap
++ * can be cache-only, so aud_afe (AUDIO_TOP_CON0 bit 2) and I2S3_B
++ * (AUDIO_TOP_CON1 bit 6) can stay down (same workaround as the board's
++ * mt6893-mt6359 chopin card).
++ */
++static int mt6893_speaker_hw_params(struct snd_pcm_substream *substream,
++				    struct snd_pcm_hw_params *params)
++{
++	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
++	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
++	struct mtk_base_afe *afe = mt6893_afe_from_rtd(rtd);
++	unsigned int mclk_fs = params_rate(params) * 128;
++	int ret;
++
++	ret = snd_soc_dai_set_sysclk(cpu_dai, 0, mclk_fs, SND_SOC_CLOCK_OUT);
++	if (ret)
++		return ret;
++
++	if (!afe)
++		return 0;
++
++	ret = pm_runtime_resume_and_get(afe->dev);
++	if (ret)
++		return ret;
++	mt6893_speaker_afe_dev = afe->dev;
++
++	regmap_clear_bits(afe->regmap, AUDIO_TOP_CON0, BIT(2));
++	regmap_clear_bits(afe->regmap, AUDIO_TOP_CON1, BIT(6));
++
++	return 0;
++}
++
++static int mt6893_speaker_hw_free(struct snd_pcm_substream *substream)
++{
++	if (mt6893_speaker_afe_dev) {
++		pm_runtime_put_autosuspend(mt6893_speaker_afe_dev);
++		mt6893_speaker_afe_dev = NULL;
++	}
++
++	return 0;
++}
++
++static const struct snd_soc_ops mt6893_speaker_ops = {
++	.hw_params = mt6893_speaker_hw_params,
++	.hw_free = mt6893_speaker_hw_free,
++};
++
+ static struct snd_soc_dai_link mt6893_mt6359_denniz_dai_links[] = {
+ 	{
+ 		.name = "Playback_1",
+@@ -115,6 +179,7 @@
+ 		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
+ 			   SND_SOC_DAIFMT_CBC_CFC,
+ 		.be_hw_params_fixup = mt6893_speaker_hw_params_fixup,
++		.ops = &mt6893_speaker_ops,
+ 		SND_SOC_DAILINK_REG(speaker),
+ 	},
+ };
+@@ -141,6 +206,24 @@
+ 
+ static int mt6893_mt6359_denniz_late_probe(struct snd_soc_card *card)
+ {
++	struct snd_ctl_elem_value ucontrol = {};
++	struct snd_kcontrol *kctl;
++
++	/*
++	 * The 32-bit slots used on the TFA9874 link need I2S3 HD mode, like
++	 * the board's chopin mt6893 card: Low_Jitter lets the I2S3_HD_EN
++	 * supply set AFE_I2S_CON3 bit 12.  This only selects the I2S format;
++	 * it does not route or power the speakers.
++	 */
++	kctl = snd_soc_card_get_kcontrol(card, "I2S3_HD_Mux");
++	if (kctl) {
++		memset(&ucontrol, 0, sizeof(ucontrol));
++		ucontrol.value.enumerated.item[0] = 1;
++		kctl->put(kctl, &ucontrol);
++	} else {
++		dev_warn(card->dev, "I2S3_HD_Mux control not found\n");
++	}
++
+ 	/* DAPM pins start connected: keep the speakers off until "Speakers Switch" is set. */
+ 	return snd_soc_dapm_disable_pin(snd_soc_card_to_dapm(card), "Speakers");
+ }
+@@ -302,6 +385,12 @@
+ 
+ 	mt6893_mt6359_denniz_mtkaif_calibration(rtd);
+ 
++	dev_info(afe->dev, "mtkaif phases %d/%d cycles %d/%d\n",
++		 afe_priv->mtkaif_chosen_phase[0],
++		 afe_priv->mtkaif_chosen_phase[1],
++		 afe_priv->mtkaif_phase_cycle[0],
++		 afe_priv->mtkaif_phase_cycle[1]);
++
+ 	return 0;
+ }
+ 

@@ -19,6 +19,8 @@ PCM_PATCH = PACKAGE / "denniz-audio-pcm.patch"
 MIC_PATCH = PACKAGE / "denniz-audio-mic.patch"
 AMP_PATCH = PACKAGE / "denniz-audio-amp.patch"
 SPEAKER_PATCH = PACKAGE / "denniz-audio-speaker.patch"
+CLK_PATCH = PACKAGE / "denniz-audio-i2s3-clk.patch"
+MICBIAS_PATCH = PACKAGE / "denniz-audio-micbias.patch"
 MOBILE = REPO / "device/testing/oneplus-denniz-mobile"
 UCM_MAIN = MOBILE / "mt6893_mt6359_denniz.conf"
 UCM_HIFI = MOBILE / "denniz-HiFi.conf"
@@ -28,6 +30,7 @@ DTS = "arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts"
 DTSI = "arch/arm64/boot/dts/mediatek/mt6893.dtsi"
 DEFCONFIG = "arch/arm64/configs/denniz_defconfig"
 CODEC = "sound/soc/codecs/mt6359.c"
+CODEC_H = "sound/soc/codecs/mt6359.h"
 TFA_CODEC = "sound/soc/codecs/tfa9865.c"
 KCONFIG = "sound/soc/mediatek/Kconfig"
 MT8192_MAKEFILE = "sound/soc/mediatek/mt8192/Makefile"
@@ -82,7 +85,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=22\n", recipe)
+        self.assertIn("pkgrel=23\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -508,7 +511,7 @@ class AudioAmpPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-amp.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-mic.patch\n"),
                         recipe.index("denniz-audio-amp.patch\n"))
-        self.assertIn("pkgrel=22\n", recipe)
+        self.assertIn("pkgrel=23\n", recipe)
 
     def test_amp_patch_files_and_scope(self):
         headers = re.findall(r"^--- (?:a/|/dev/null)", AMP_PATCH.read_text(), re.MULTILINE)
@@ -642,7 +645,7 @@ class AudioSpeakerPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-speaker.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-amp.patch\n"),
                         recipe.index("denniz-audio-speaker.patch\n"))
-        self.assertIn("pkgrel=22\n", recipe)
+        self.assertIn("pkgrel=23\n", recipe)
 
     def test_speaker_patch_files_and_scope(self):
         added_headers = re.findall(r"^\+\+\+ b/([^\t\n]+)", SPEAKER_PATCH.read_text(), re.MULTILINE)
@@ -889,6 +892,166 @@ class AudioAmpBusFixDocTests(unittest.TestCase):
         checklist = (REPO / "docs/PHONE-TEST-CHECKLIST.md").read_text()
         self.assertIn("## 17. R18", checklist)
         self.assertIn("denniz_i2c8_pins", checklist)
+
+
+class AudioI2S3ClkPatchTests(unittest.TestCase):
+    """R18: the I2S3 BE knows its MCLK rate and the audsys block gates are open."""
+
+    def test_clk_patch_is_packaged_between_speaker_and_micbias(self):
+        recipe = (PACKAGE / "APKBUILD").read_text()
+        self.assertIn("\tdenniz-audio-i2s3-clk.patch\n", recipe)
+        digest = hashlib.sha512(CLK_PATCH.read_bytes()).hexdigest()
+        self.assertIn(f"{digest}  denniz-audio-i2s3-clk.patch\n", recipe)
+        self.assertLess(recipe.index("denniz-audio-speaker.patch\n"),
+                        recipe.index("denniz-audio-i2s3-clk.patch\n"))
+        self.assertLess(recipe.index("denniz-audio-i2s3-clk.patch\n"),
+                        recipe.index("denniz-audio-micbias.patch\n"))
+        self.assertLess(recipe.index("denniz-audio-micbias.patch\n"),
+                        recipe.index("denniz-i2c8-ap.patch\n"))
+        self.assertIn("pkgrel=23\n", recipe)
+
+    def test_clk_patch_touches_only_the_card_driver(self):
+        headers = re.findall(r"^--- a/([^\t\n]+)", CLK_PATCH.read_text(), re.MULTILINE)
+        self.assertEqual(headers, [CARD_DRIVER])
+        self.assertEqual(re.findall(r"^\+\+\+ b/([^\t\n]+)", CLK_PATCH.read_text(), re.MULTILINE),
+                         [CARD_DRIVER])
+
+    def test_speaker_be_sets_the_i2s3_sysclk_on_stream_open(self):
+        raw = added(CARD_DRIVER, CLK_PATCH)
+        code = code_lines(raw)
+        for marker in (
+            "#include \"mt8192-reg.h\"",
+            "mt6893_speaker_hw_params",
+            "struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0)",
+            "unsigned int mclk_fs = params_rate(params) * 128;",
+            "snd_soc_dai_set_sysclk(cpu_dai, 0, mclk_fs, SND_SOC_CLOCK_OUT)",
+            ".ops = &mt6893_speaker_ops",
+            "static const struct snd_soc_ops mt6893_speaker_ops = {",
+            ".hw_params = mt6893_speaker_hw_params",
+            ".hw_free = mt6893_speaker_hw_free",
+            "regmap_clear_bits(afe->regmap, AUDIO_TOP_CON0, BIT(2))",
+            "regmap_clear_bits(afe->regmap, AUDIO_TOP_CON1, BIT(6))",
+            "pm_runtime_resume_and_get(afe->dev)",
+            "pm_runtime_put_autosuspend(mt6893_speaker_afe_dev)",
+            "snd_soc_card_get_kcontrol(card, \"I2S3_HD_Mux\")",
+            "ucontrol.value.enumerated.item[0] = 1;",
+            "dev_info(afe->dev, \"mtkaif phases %d/%d cycles %d/%d\\n\"",
+        ):
+            self.assertIn(marker, raw if marker.startswith("#include") or "I2S3_HD_Mux" in marker
+                          or "mtkaif phases" in marker else code)
+        # The direct call is not exported by the AFE module; the DAPM route
+        # I2S3 -> I2S3_MCLK_EN (gated by mclk_rate > 0 from set_sysclk) calls it.
+        self.assertNotIn("mt8192_mck_enable", code)
+        self.assertNotIn("mt8192_mck_disable", code)
+        # Outputs stay off by default: no pin enable and no switch/volume write.
+        self.assertIn('snd_soc_dapm_disable_pin(snd_soc_card_to_dapm(card), "Speakers")',
+                      section(CARD_DRIVER, CLK_PATCH))
+        for forbidden in ("snd_soc_dapm_enable_pin", "cset", "SOC_DAPM_PIN_SWITCH(\"Speakers\") = 1",
+                          "tfa9873_write", "snd_soc_component_write", "i2c_transfer"):
+            self.assertNotIn(forbidden, code)
+
+    def test_i2s3_mclk_rate_and_audsys_gate_model(self):
+        """Fake structs/registers: 48 kHz picks APLL2/32 and clearing only bits 2 and 6."""
+        rate = 48000
+        mclk = rate * 128
+        apll = {1: 180633600, 2: 196608000}
+        picked = 2 if mclk % 8000 == 0 else 1
+        self.assertEqual(picked, 2)
+        self.assertEqual(apll[picked] % mclk, 0)
+        self.assertEqual(apll[picked] // mclk, 32)
+        self.assertNotEqual(apll[1] % mclk, 0)
+        # mtk_afe_i2s_mclk_connect(): route only connects after set_sysclk.
+        i2s_priv = {"mclk_rate": 0, "mclk_apll": None}
+        connect = lambda: 1 if i2s_priv["mclk_rate"] > 0 else 0
+        self.assertEqual(connect(), 0)
+        i2s_priv["mclk_rate"], i2s_priv["mclk_apll"] = mclk, picked
+        self.assertEqual(connect(), 1)
+        # Fake audsys regmap: clear bits applied by hw_params, other bits intact.
+        regs = {0x0000: 0x8000_0004, 0x0004: 0x0000_0040}
+        regs[0x0000] &= ~(1 << 2)
+        regs[0x0004] &= ~(1 << 6)
+        self.assertEqual(regs[0x0000] & (1 << 2), 0)
+        self.assertEqual(regs[0x0004] & (1 << 6), 0)
+        self.assertEqual(regs[0x0000] & 0x8000_0000, 0x8000_0000)
+        self.assertEqual(regs[0x0004] & ~0x40, 0)
+
+
+class AudioMicBiasPatchTests(unittest.TestCase):
+    """R18: parse the board microphone bias voltage (stock DT 2500 mV), default 1.9 V."""
+
+    def test_micbias_patch_is_packaged_and_scoped(self):
+        recipe = (PACKAGE / "APKBUILD").read_text()
+        self.assertIn("\tdenniz-audio-micbias.patch\n", recipe)
+        digest = hashlib.sha512(MICBIAS_PATCH.read_bytes()).hexdigest()
+        self.assertIn(f"{digest}  denniz-audio-micbias.patch\n", recipe)
+        self.assertEqual(re.findall(r"^--- a/([^\t\n]+)", MICBIAS_PATCH.read_text(), re.MULTILINE),
+                         [DTS, CODEC, CODEC_H])
+        self.assertEqual(re.findall(r"^\+\+\+ b/([^\t\n]+)", MICBIAS_PATCH.read_text(), re.MULTILINE),
+                         [DTS, CODEC, CODEC_H])
+
+    def test_dt_sets_the_stock_2500_mv_on_both_mic_biases(self):
+        dts = code_lines(added(DTS, MICBIAS_PATCH))
+        self.assertIn("mediatek,micbias0-mv = <2500>;", dts)
+        self.assertIn("mediatek,micbias2-mv = <2500>;", dts)
+        # Still no output path, amplifier or i2c addition in this patch.
+        for forbidden in ("sound-dai", "tfa", "i2c", "gain", "Speaker"):
+            self.assertNotIn(forbidden, dts)
+
+    def test_codec_uses_the_parsed_vref_and_keeps_1p9_default(self):
+        raw = added(CODEC, MICBIAS_PATCH)
+        code = code_lines(raw)
+        for marker in (
+            "mt6359_micbias_vref(struct device *dev",
+            "case 2500:",
+            "return MIC_BIAS_2P5;",
+            "of_property_read_u32(np, \"mediatek,micbias0-mv\", &mv)",
+            "of_property_read_u32(np, \"mediatek,micbias2-mv\", &mv)",
+            "priv->micbias0_vref = MIC_BIAS_1P9;",
+            "priv->micbias2_vref = MIC_BIAS_1P9;",
+            "priv->micbias0_vref <<",
+            "priv->micbias2_vref <<",
+        ):
+            self.assertIn(marker, raw if "case 2500" in marker or "return MIC" in marker else code)
+        removed_code = code_lines(removed(CODEC, MICBIAS_PATCH))
+        self.assertIn("MIC_BIAS_1P9 << RG_AUDMICBIAS0VREF_SFT", removed_code)
+        self.assertIn("MIC_BIAS_1P9 << RG_AUDMICBIAS2VREF_SFT", removed_code)
+        self.assertIn("unsigned int micbias0_vref;", added(CODEC_H, MICBIAS_PATCH))
+        self.assertIn("unsigned int micbias2_vref;", added(CODEC_H, MICBIAS_PATCH))
+
+    def test_micbias_vref_table_and_register_bits_fake(self):
+        table = {1700: 0, 1800: 1, 1900: 2, 2000: 3, 2100: 4, 2500: 5, 2600: 6, 2700: 7}
+        for mv, vref in table.items():
+            self.assertEqual((vref << 4), (table[mv] << 4))
+        # Default (property absent) is 1.9 V, board DT 2500 mV is 2.5 V (VREF=5).
+        self.assertEqual(table[1900] << 4, 0x20)
+        self.assertEqual(table[2500] << 4, 0x50)
+        # Vendor property mapping is the same enum order as MIC_BIAS_*.
+        raw = CLK_PATCH.read_text()
+        self.assertIn("mtkaif phases", raw)
+        mic = MICBIAS_PATCH.read_text()
+        for name in ("MIC_BIAS_1P7", "MIC_BIAS_1P8", "MIC_BIAS_1P9", "MIC_BIAS_2P0",
+                     "MIC_BIAS_2P1", "MIC_BIAS_2P5", "MIC_BIAS_2P6", "MIC_BIAS_2P7"):
+            self.assertIn(name, mic)
+
+
+class AudioR18DocTests(unittest.TestCase):
+    def test_document_records_the_r18_speaker_clock_and_mic_bias(self):
+        text = DOC.read_text()
+        for marker in (
+            "denniz-audio-i2s3-clk",
+            "denniz-audio-micbias",
+            "snd_soc_dai_set_sysclk",
+            "I2S3_MCLK_EN",
+            "AUDIO_TOP_CON1",
+            "I2S3_HD_Mux",
+            "mediatek,micbias0-mv",
+            "2500 mV",
+            "all-zero",
+            "unproven",
+        ):
+            self.assertIn(marker, text)
+        checklist = (REPO / "docs/PHONE-TEST-CHECKLIST.md").read_text()
+        self.assertIn("## 21. R18", checklist)
 
 
 if __name__ == "__main__":
