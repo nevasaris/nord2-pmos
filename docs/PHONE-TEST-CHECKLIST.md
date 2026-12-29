@@ -1,6 +1,6 @@
 # Phone test checklist: sessions with the owner at the phone
 
-> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** **The phone now runs R11: step 9a to 9e were run on 2026-12-28 and passed.** Plan and remaining open points: step 9 and [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md). **R15 was installed and flashed on 2026-12-29: 15a, 15b and 15c flash/boot passed, but the 15c read-only audio check failed (`tfa9865` probe `-ETIMEDOUT` at both addresses, no sound card), so 15d was not run; see the Result subsection in step 15.** **R16 was installed, flashed and booted on 2026-12-29: install, phone-built image, recovery-only flash, display/GPU/touch and thermal/charger checks passed, but the read-only audio check failed again (`tfa9865` probe `-ETIMEDOUT` at both addresses, both targeted i2c8 ID reads timed out, no sound card). No rollback was done; the phone stays on R16; see 18c.**
+> **Done on 2026-12-28: steps 1 and 3 to 6.** R8 ran with touch autostart on. Results and open points: [R8-MOBILE.md](R8-MOBILE.md). Steps 2, 4 and 5 are for older versions; **do not run them on R8.** **The phone now runs R10: step 8, installed, flashed and tested on 2026-12-28. R9: step 7.** **The phone now runs R11: step 9a to 9e were run on 2026-12-28 and passed.** Plan and remaining open points: step 9 and [PHASE-3F-CHARGE-THERMAL.md](PHASE-3F-CHARGE-THERMAL.md). **R15 was installed and flashed on 2026-12-29: 15a, 15b and 15c flash/boot passed, but the 15c read-only audio check failed (`tfa9865` probe `-ETIMEDOUT` at both addresses, no sound card), so 15d was not run; see the Result subsection in step 15.** **R16 was installed, flashed and booted on 2026-12-29: install, phone-built image, recovery-only flash, display/GPU/touch and thermal/charger checks passed, but the read-only audio check failed again (`tfa9865` probe `-ETIMEDOUT` at both addresses, both targeted i2c8 ID reads timed out, no sound card). No rollback was done; the phone stays on R16; see 18c.** **A read-only i2c8 diagnostic kernel for that failure (R16-DIAG2, `7.3.3-r21`) is built but not installed; see step 19.**
 
 Written 2026-12-28 from [R6-MOBILE.md](R6-MOBILE.md), [R7-MOBILE.md](R7-MOBILE.md), [TOUCHSCREEN.md](TOUCHSCREEN.md) sections 9 and 10, and the scripts in `tools/`. Nothing on the phone was read or changed to write it. Steps 4 to 6 ran later that day; the results are in steps 5 and 6.
 
@@ -1915,6 +1915,125 @@ sudo i2ctransfer -f -y "$I2C11_BUS" w1@0x5c 0x08 r1
 | Session limits and final state | Peak SoC 42.1 °C, battery 31.8 °C, well below 60/42 °C; no kernel warning/oops, no SSH loss. Final: R16 kernel `7.3.3-oneplus-denniz` build `Tue Dec 29 12:19:29 UTC 2026`, packages `linux-oneplus-denniz-7.3.3-r19` + `oneplus-denniz-mobile-0.1-r5` + `device-oneplus-denniz-0.5-r0` + `firmware-oneplus-denniz-tfa-private-1-r0`; recovery partition flashed with `r16-boot.img` (`3193dd8f…`); `/boot/boot.img` `3193dd8f…`; Phosh active/enabled renderer `gpu`, touch on 7 controllers armed, `charge_behaviour` `[auto] inhibit-charge`, default output off (no card, no mixer writes); `/root/nord2-example-17`, `/root/nord2-example-14`, `/root/nord2-example-39` intact; no rollback performed |
 
 **Blocker:** the R16 i2c8 clock-divider/clock-gate/pinmux fix in DT did not make the i2c8 controller usable: both TFA9874 addresses still time out, targeted ID reads time out, the probes fail `-110` and the sound card never registers. This is the same failure signature as R15 despite `clock-div=1`, 400 kHz, `imp_iic_wrap_s` gate and `denniz_i2c8_pins` present in DT. Rollback of packages and/or recovery to R15 requires separate owner approval and was not done; the phone remains on R16 and connected.
+
+## 19. R16-DIAG2: read-only i2c8 timeout diagnostic, built and QEMU-tested (offline only, 2026-12-29)
+
+**This kernel fixes nothing and is not for production.** It is R16 plus one patch, `denniz-i2c8-diag.patch` (commits `REWRITTEN-COMMIT`, `REWRITTEN-COMMIT`), that logs why the TFA9874 ID read times out. The phone was not touched. Before any production kernel build, remove the patch from the recipe (`git revert REWRITTEN-COMMIT REWRITTEN-COMMIT`) and use a `pkgrel` above 21.
+
+| Item | Value |
+| --- | --- |
+| Pipeline root | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r16-i2c8-diag` (new; the gitignored `pipeline.conf` now points here) |
+| Build ID | `EXAMPLE-BUILD-ID`, clean snapshot |
+| Kernel package | `linux-oneplus-denniz-7.3.3-r21`, SHA-256 `LOCAL-ARTIFACT-DIGEST` |
+| Kernel `Image`, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST`, built `Tue Dec 29 14:22:44 UTC 2026` (R16 is `7a81ab44…`) |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST`, identical to R16 |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST`, identical to R16 |
+| Host `boot.img` / root image SHA-256 (do not flash) | `LOCAL-ARTIFACT-DIGEST` / `LOCAL-ARTIFACT-DIGEST` |
+| Bundle | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r16-i2c8-diag/diag-from-r16`, read-only |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `upgrade/` index SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `rollback/` index SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `rollback/` kernel, known-good R16 `7.3.3-r19` | `LOCAL-ARTIFACT-DIGEST`, the package from section 18 |
+| Signing key | same as R8 to R16, `LOCAL-ARTIFACT-DIGEST` |
+
+An earlier build, `EXAMPLE-BUILD-ID`/`EXAMPLE-BUILD-ID` (`R16-DIAG1`, `7.3.3-r20`), is superseded: it also read the `ERROR` register. It is not in the bundle. Do not install it.
+
+| Check | Result |
+| --- | --- |
+| `make check`, `make test` | PASS; 193 run, 8 skipped (the same whole-tree touch checks as R16) |
+| `tests/test_i2c8_diag.py` | Compiles the patch's own code against fake registers. Proves the exact list of registers read, no FIFO or DMA address read, no reads at all when the transfer completes, one report per ID read, at most four per boot |
+| Driver object, `W=1` | No warning |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | PASS |
+| R16 kernel/DTB and audio checks | 74/74 and 112/112 PASS (`check/check.log`, `check/audio-check.log`) |
+| Package compared with R16 `7.3.3-r19` | Only `/boot/vmlinuz` and the package metadata and signature differ. All 1596 modules and all DTBs are byte-identical |
+| QEMU: R16, upgrade, diagnostic boot, rollback, R16 boot | PASS (`vm-upgrade-r16diag/upgrade-test.log`). Exactly one package each way; `/boot/boot.img` `7ba785f7…` → `d4d51c93…` → `7ba785f7…`; the upgraded image passes `verify-recovery-image.py`, has kernel `d8eab4b3…` and the same partition UUIDs. QEMU boots a plain kernel, so the diagnostic code itself has **never run** |
+| Older artifacts | 86 files in the R15 and R16 artifacts and bundles and the r3 rollback pair have the same SHA-256 as before the work |
+
+### 19a. What it observes
+
+It is active only on `oneplus,denniz`, node `i2c8` at `0x11d04000` with `ch_offset_default = 0x100`, and only for the existing ID read: write `0x03`, read 2 bytes, address `0x34` or `0x37`. It adds no transfer, register write, delay or retry.
+
+- **During the read:** the interrupt handler counts its entries and keeps the `INTR_STAT` value it already read.
+- **After the 2 s timeout, before the driver's own recovery:** one pass of register reads with the clocks still on. This delays recovery slightly. Printing comes after recovery, from saved values.
+
+| Group | Registers | Source that already reads them |
+| --- | --- | --- |
+| Base and AP bank (`+0x100`), shown as `base/ap` | `START INTR_STAT INTR_MASK FIFO_STAT DEBUGSTAT SLAVE_ADDR CONTROL TRANSFER_LEN TRANSFER_LEN_AUX TRANSAC_LEN TIMING LTIMING EXT_CONF HS IO_CONFIG` | Base: mainline `i2c_dump_register()`. AP: vendor `i2c_dump_info()` |
+| Base only | `CLOCK_DIV` | Mainline dump. No source reads it in the AP bank |
+| `MCU_INTR` (`0x40`), both banks | | AP: vendor dump. Base: the vendor reads this offset only on controllers without banks, so base on i2c8 is an inference |
+| APDMA | `INT_FLAG INT_EN EN RST CON TX_LEN RX_LEN DEBUG(0x50)` | Vendor `record_i2c_dma_info()`, before every DMA start |
+| Clock gates, interrupt controller | gate status bits; GIC pending and masked bits | Kernel clock and GICv3 code, plain reads |
+
+**Left out on purpose:** `DATA_PORT` (reading removes FIFO data); `ERROR` `0x84` (the vendor reads it only on failure, so nothing shows a read is harmless); AP `CLOCK_DIV`; the CCU bank `+0x200`; DMA memory addresses; GPIO levels, which are outside this driver; anything before START, which would change timing.
+
+### 19b. Reading the log
+
+Each timed-out ID read gives four lines starting `R16-DIAG2`. Bits: `INTR_STAT` 0 = complete, 1 = ACK error, 2 = high-speed NACK, 3 = arbitration lost. `START` bit 0 = still busy (the vendor treats it, after a timeout, as a line tied low or high); bit 1 = bank arbitration resume.
+
+| Log | Points to |
+| --- | --- |
+| `on=0` or `dma_on=0` | The clock gate is off during the transfer. Fix that first; the other values are then unreliable |
+| Base `TIMING/LTIMING/EXT_CONF/HS/CLOCK_DIV` differ from `want` | Writes to the base bank do not stick: clock, reset or bank problem |
+| Base matches `want`, AP holds different values | The banks are separate, and R16 programs only the base bank. **Supports** the `+0x100` hypothesis; does not prove that using the AP bank fixes it |
+| Base and AP equal in every register | The offset mirrors the base bank. The bank hypothesis becomes unlikely |
+| `irqs=0`, `INTR_STAT` nonzero in either bank | The controller finished or failed, but no interrupt arrived. `pending=1 masked=1`: masked at the GIC. `pending=0`: compare `INTR_MASK` and `MCU_INTR` |
+| `irqs=0`, `INTR_STAT=0`, base `START` bit 0 set | Started but never finished: line held, no working bus clock, or DMA not feeding it |
+| `irqs=0`, `INTR_STAT=0`, base `START` bit 0 clear | START was not accepted or was dropped: bank or arbitration. Check AP `START` |
+| `irqs>0`, `irq_or` without bit 0 | Interrupts work. Bit 1: the address was not acknowledged, so amplifier power or reset. Bit 3: arbitration lost |
+| Very large `irqs`, `irq_or=0000` | The line is raised by a source the base-bank handler cannot see or clear |
+| APDMA `EN=0` | The DMA channel finished or never started; compare `INT_FLAG` and the lengths |
+| APDMA `EN=1` | DMA still waiting. **Not proof of a DMA fault:** the read half also waits like this if the amplifier never answers |
+| `ret=-6` | A completed NACK, not a timeout: the controller works, look at amplifier power and reset |
+| `ret=2` | The read worked. Record it, change nothing |
+
+With a 124.8 MHz source the driver should compute `TIMING=0419 LTIMING=0123 EXT_CONF=5801 CLOCK_DIV=0000`, about 402 kHz. `main=` is the kernel's calculated rate, not a measurement.
+
+**Not knowable without a passive SCL/SDA capture:** whether START, clocks, address or ACK appeared on the wires; their voltage, shape and real frequency; which device holds a line; whether the amplifiers have power or left reset. `FIFO_STAT`, `DEBUGSTAT` and APDMA `DEBUG` have no public bit description; use them only to compare the two reads.
+
+### 19c. One supervised read-only test
+
+**OWNER OK needed separately for the package install and for the recovery flash.** Use the stop limits of 18b: 60 °C SoC, 42 °C battery, any warning, oops, display flicker, touch loss or unexpected sound. The two amplifier probes at boot make the measurement; no manual transfer is needed.
+
+**Risk:** these reads come from vendor and mainline source but have not run on this phone. A bad one could crash the kernel during boot. The way back is then to flash the saved R16 image alone, which works because all modules are identical.
+
+1. **PC and phone before:** the phone runs R16 `7.3.3-r19` and `/boot/boot.img` is `3193dd8f…`. The PC has `r16-boot.img` with the same hash. Without it, stop.
+   ```sh
+   # PC
+   rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r16-i2c8-diag/diag-from-r16/ r16diag/
+   (cd r16diag && sha256sum SHA256SUMS && sha256sum -c SHA256SUMS)   # 09c26413…, then every file OK
+   ```
+   Copy the directory to `/root/nord2-example-40` on the phone and repeat both checks there.
+2. **Install (OWNER OK), as root on the phone:**
+   ```sh
+   cmp /root/nord2-example-40/builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY-OK
+   U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-40/upgrade linux-oneplus-denniz"
+   $U -s      # exactly (1/1) Upgrading linux-oneplus-denniz (7.3.3-r19 -> 7.3.3-r21)
+   denniz-ui stop
+   echo y | $U; sync; sha256sum /boot/boot.img
+   ```
+3. **Check the image on the PC** as in 15b: equal hashes, `verify-recovery-image.py` `PASS`, partition UUIDs the same as `r16-boot.img`, unpacked kernel `d8eab4b3…`. Any mismatch: go to step 6.
+4. **Flash `recovery` only (OWNER OK)**, with the device checks of 15c, then `fastboot reboot recovery`.
+5. **Read, once, after SSH is back:**
+   ```sh
+   uname -v                                   # Tue Dec 29 14:22:44 UTC 2026
+   sudo journalctl -k -b --no-pager | grep -E 'R16-DIAG2|tfa9865'
+   grep -E 'i2c|11d04000' /proc/interrupts
+   sudo cat /sys/kernel/debug/clk/clk_summary | grep -E 'i2c_sel|i2c8|ap_dma'
+   sudo grep -hE '^pin (111|122|123|148) ' /sys/kernel/debug/pinctrl/*/pinmux-pins
+   ```
+   Expect one `DIAGNOSTIC KERNEL` line and a report for each of `addr=34` and `addr=37`. Save the output to the PC and compare it with 19b. If the label is there but no report, stop: the probe did not run. No `i2ctransfer`, scan, module reload, GPIO, mixer or playback command.
+6. **Back to R16 (OWNER OK):**
+   ```sh
+   # phone, as root
+   denniz-ui stop
+   cp /etc/apk/world /root/nord2-example-61
+   echo y | apk add --repositories-file /dev/null -X /root/nord2-example-40/rollback linux-oneplus-denniz=7.3.3-r19
+   cp /root/nord2-example-61 /etc/apk/world; sync
+   sha256sum /boot/boot.img                   # expected 3193dd8f…, the R16 phone image
+   ```
+   Then `fastboot flash recovery r16-boot.img` and `fastboot reboot recovery`. If the diagnostic kernel does not start, flash `r16-boot.img` first and run the package part afterwards. Never flash `userdata` for this.
+
+**Proven:** the build, the package contents and the package upgrade and rollback in QEMU. **Unproven:** everything on the phone, including that the diagnostic reads are harmless there and that a report appears.
 
 ## Known gaps
 
