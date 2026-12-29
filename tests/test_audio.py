@@ -82,7 +82,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=19\n", recipe)
+        self.assertIn("pkgrel=22\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -349,7 +349,7 @@ class AudioMicPatchTests(unittest.TestCase):
 class AudioUcmTests(unittest.TestCase):
     def test_mobile_package_installs_ucm_files(self):
         recipe = (MOBILE / "APKBUILD").read_text()
-        self.assertIn("pkgrel=5\n", recipe)
+        self.assertIn("pkgrel=6\n", recipe)
         self.assertIn("\talsa-ucm-conf\n", recipe)
         for name in (UCM_MAIN.name, UCM_HIFI.name, UCM_SPEAKER.name):
             self.assertIn(f"\t{name}\n", recipe)
@@ -508,7 +508,7 @@ class AudioAmpPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-amp.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-mic.patch\n"),
                         recipe.index("denniz-audio-amp.patch\n"))
-        self.assertIn("pkgrel=19\n", recipe)
+        self.assertIn("pkgrel=22\n", recipe)
 
     def test_amp_patch_files_and_scope(self):
         headers = re.findall(r"^--- (?:a/|/dev/null)", AMP_PATCH.read_text(), re.MULTILINE)
@@ -642,7 +642,7 @@ class AudioSpeakerPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-speaker.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-amp.patch\n"),
                         recipe.index("denniz-audio-speaker.patch\n"))
-        self.assertIn("pkgrel=19\n", recipe)
+        self.assertIn("pkgrel=22\n", recipe)
 
     def test_speaker_patch_files_and_scope(self):
         added_headers = re.findall(r"^\+\+\+ b/([^\t\n]+)", SPEAKER_PATCH.read_text(), re.MULTILINE)
@@ -660,9 +660,10 @@ class AudioSpeakerPatchTests(unittest.TestCase):
         for marker in (
             "SND_SOC_DAILINK_DEFS(speaker,",
             'COMP_CPU("I2S3")',
-            'COMP_CODEC("tfa9865.8-0034",',
-            'COMP_CODEC("tfa9865.8-0037",',
-            '"tfa9873-hifi"',
+            'of_get_child_by_name(card->dev->of_node, "speaker-codecs")',
+            'snd_soc_of_get_dai_link_codecs(card->dev, speakers, link)',
+            '.late_probe = mt6893_mt6359_denniz_late_probe,',
+            'return snd_soc_dapm_disable_pin(snd_soc_card_to_dapm(card), "Speakers");',
             '.name = "I2S3 Speaker"',
             '.no_pcm = 1',
             '.playback_only = 1',
@@ -682,6 +683,8 @@ class AudioSpeakerPatchTests(unittest.TestCase):
             '.be_hw_params_fixup = mt6893_speaker_hw_params_fixup',
         ):
             self.assertIn(marker, raw if marker.startswith(".name") else code)
+        # i2c8 is bus 5 on the phone, not 8: a codec name with a bus number never matches and the card never appears.
+        self.assertNotRegex(raw, r"tfa9865\.\d")
         for forbidden in (
             "Receiver", "Headphone", "LINEOUT", "HP Mux", "RCV Mux", "LOL Mux",
             "DAC In Mux", "i2c_transfer", "i2c_smbus", "regmap_read",
@@ -724,6 +727,9 @@ class AudioSpeakerPatchTests(unittest.TestCase):
             'pinctrl-7 = <&aud_gpio_i2s3_on>;',
             'sound-name-prefix = "Speaker Right";',
             'sound-name-prefix = "Speaker Left";',
+            'sound-dai = <&speaker_right>, <&speaker_left>;',
+            'speaker_right: tfa9874@34 {',
+            'speaker_left: tfa9874@37 {',
         ):
             self.assertIn(marker, added(DTS, SPEAKER_PATCH))
         # No clock or new pinmux is invented here: the AFE node already has
@@ -772,6 +778,21 @@ class AudioSpeakerUcmTests(unittest.TestCase):
         # Speaker is only reachable through the explicitly selected verb.
         self.assertNotIn('SectionDevice."Speaker"', hifi)
         self.assertNotIn('SectionUseCase."Speaker"', UCM_HIFI.read_text())
+
+
+class NoAutomaticSoundTests(unittest.TestCase):
+    """R17: with working amplifiers the card appears; no sound program may open it by itself."""
+
+    def test_wireplumber_leaves_the_card_alone(self):
+        text = (MOBILE / "denniz-no-autosound.conf").read_text()
+        recipe = (MOBILE / "APKBUILD").read_text()
+        self.assertIn('"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/90-denniz-no-autosound.conf"', recipe)
+        self.assertIn("monitor.alsa.rules = [", text)
+        self.assertIn("device.disabled = true", text)
+        # api.alsa.card.name is the short name of the card, which the machine driver sets
+        name = re.search(r'api\.alsa\.card\.name = "([^"]+)"', text).group(1)
+        self.assertIn(f'#define CARD_NAME\t"{name}"', new_file(CARD_DRIVER))
+        self.assertLess(len(name), 32)
 
 
 class TfaPrivateFirmwareTests(unittest.TestCase):

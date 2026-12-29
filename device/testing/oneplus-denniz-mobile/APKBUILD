@@ -2,7 +2,7 @@
 maintainer=""
 pkgname=oneplus-denniz-mobile
 pkgver=0.1
-pkgrel=5
+pkgrel=6
 pkgdesc="Phosh on the usable part of the OnePlus Nord 2 5G panel, with supervised first tests"
 url="https://postmarketos.org"
 arch="aarch64"
@@ -67,6 +67,7 @@ source="
 	mt6893_mt6359_denniz.conf
 	denniz-HiFi.conf
 	denniz-Speaker.conf
+	denniz-no-autosound.conf
 	"
 builddir="$srcdir"
 
@@ -99,6 +100,8 @@ package() {
 		"$pkgdir/usr/share/alsa/ucm2/OnePlus/Denniz/HiFi.conf"
 	install -Dm644 denniz-Speaker.conf \
 		"$pkgdir/usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf"
+	install -Dm644 denniz-no-autosound.conf \
+		"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/90-denniz-no-autosound.conf"
 
 	# Touch loads only after its supervised test. The shell itself is not enabled: "denniz-ui enable".
 	mkdir -p "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" "$pkgdir/etc/systemd/system" \
@@ -129,4 +132,5 @@ b49ae0af1fc8b97625de16612d7e565a4747605f435a36f77c8097a111db467ad7e27b6f8a435f54
 9e870c9706ed19ebf1ea8cae11ba9985a50e5c9937de994268f6ffec553a5206aac23c90c285cdd403d98c6623b8e298c7875c1e9196443ef56bf51e2da73607  mt6893_mt6359_denniz.conf
 5f89f9eb6db51e27faa08623178e47f19ea1181b150d07bcb33aefe194c91c70664a296f40847a6e78b56b0b1e8e8c0a1c57f1557d31e89dca49e894d21e9dc7  denniz-HiFi.conf
 1073fa28315f60193f1dd68f76d690975e05a3f60bbc77760b74921be4177d7f0878fcf53e7ee4a0c6e807f32e3b8e4b50cbffff1ad1da1a714a71dc7f8468da  denniz-Speaker.conf
+6aa6a531570d6fd0c313ecdf4b5b5fc0f9c090087caea762af0b07327b9cf5d7ee5e1eff7cb4a91337457023826b2b92ca203bdfe5ff405c05602721d357803e  denniz-no-autosound.conf
 "
