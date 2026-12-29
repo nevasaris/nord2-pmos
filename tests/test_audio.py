@@ -355,7 +355,7 @@ class AudioMicPatchTests(unittest.TestCase):
 class AudioUcmTests(unittest.TestCase):
     def test_mobile_package_installs_ucm_files(self):
         recipe = (MOBILE / "APKBUILD").read_text()
-        self.assertIn("pkgrel=7\n", recipe)
+        self.assertIn("pkgrel=8\n", recipe)
         self.assertIn("\talsa-ucm-conf\n", recipe)
         for name in (UCM_MAIN.name, UCM_HIFI.name, UCM_SPEAKER.name):
             self.assertIn(f"\t{name}\n", recipe)
@@ -789,20 +789,94 @@ class AudioSpeakerUcmTests(unittest.TestCase):
         self.assertNotIn('SectionDevice."Speaker"', hifi)
         self.assertNotIn('SectionUseCase."Speaker"', UCM_HIFI.read_text())
 
+    def test_speaker_verb_arms_both_pcms_for_acp_probe(self):
+        conf = UCM_SPEAKER.read_text()
+        verb = re.search(r"(?ms)^SectionVerb \{.*?^\}", conf).group(0)
+        for marker in (
+            "cset \"name='I2S3_CH1 DL1_CH1' 1\"",
+            "cset \"name='I2S3_CH2 DL1_CH2' 1\"",
+            "cset \"name='UL1_CH1 ADDA_UL_CH1' 1\"",
+            "cset \"name='UL1_CH2 ADDA_UL_CH2' 1\"",
+            "cset \"name='ADDA_UL_Mux' MTKAIF\"",
+            "cset \"name='MISO0_MUX' UL1_CH1\"",
+            "cset \"name='MISO1_MUX' UL1_CH1\"",
+            "cset \"name='AIF Out Mux' Normal Path\"",
+            "cset \"name='UL_SRC_MUX' AMIC\"",
+            "cset \"name='PGA_L_Mux' AIN0\"",
+            "cset \"name='ADC_L_Mux' Left Preamplifier\"",
+            "cset \"name='PGA1 Volume' 3\"",
+            "cset \"name='I2S3_CH1 DL1_CH1' 0\"",
+            "cset \"name='I2S3_CH2 DL1_CH2' 0\"",
+            "cset \"name='PGA_L_Mux' None\"",
+            "cset \"name='ADC_L_Mux' Idle\"",
+            "cset \"name='PGA1 Volume' 0\"",
+        ):
+            self.assertIn(marker, verb)
+        # The pin switch belongs to the Speaker device, not the verb, so a
+        # profile switch off or a device disable leaves it off.
+        self.assertNotIn("Speakers Switch", verb)
+        self.assertIn('SectionDevice."Speaker"', conf)
+        self.assertIn('SectionDevice."Mic"', conf)
+        self.assertIn('PlaybackPCM "hw:${CardId},0"', conf)
+        self.assertIn('CapturePCM "hw:${CardId},1"', conf)
+        self.assertIn('CaptureChannels 1', conf)
 
-class NoAutomaticSoundTests(unittest.TestCase):
-    """R17: with working amplifiers the card appears; no sound program may open it by itself."""
+    def test_tfa_amp_power_is_gated_by_an_active_stream_not_the_pin_switch(self):
+        raw = new_file(TFA_CODEC, AMP_PATCH)
+        code = code_lines(raw)
+        # The TFA9874 Amp widget is a DAPM OUT_DRV_E widget with PMU/PMD
+        # events, fed by the AIF_IN widget of the "Playback" DAI stream.
+        self.assertIn('SND_SOC_DAPM_OUT_DRV_E("Amp", SND_SOC_NOPM, 0, 0, NULL, 0, tfa9873_amp_event,', raw)
+        self.assertIn('SND_SOC_DAPM_POST_PMU | SND_SOC_DAPM_PRE_PMD', raw)
+        self.assertIn('SND_SOC_DAPM_AIF_IN("AIFINL", "Playback", 0, SND_SOC_NOPM, 0, 0)', raw)
+        self.assertIn('.stream_name\t= "Playback",', raw)
+        self.assertIn('{"Amp", NULL, "AIFINL"}', raw)
+        # Power up (clear PWDN) happens only in the ON branch of the Amp
+        # widget event; PRE_PMD sets PWDN again, and probe leaves PWDN set.
+        amp_event = code.split('static int tfa9873_amp_event', 1)[1].split(
+            'static const struct snd_soc_dapm_widget tfa9873_dapm_widgets', 1)[0]
+        self.assertIn('if (SND_SOC_DAPM_EVENT_ON(event)) {', amp_event)
+        self.assertIn('ret = tfa9873_power_up(tfa9865);', amp_event)
+        self.assertIn('tfa9865->powered = false;', amp_event)
+        self.assertIn('BIT(TFA9865_SYS_CTRL0_PWDN)', amp_event)
+        power_up = code.split('static int tfa9873_power_up', 1)[1].split(
+            'static int tfa9873_amp_event', 1)[0]
+        self.assertIn('BIT(TFA9865_SYS_CTRL0_PWDN)', power_up)
+        self.assertIn('regmap_clear_bits(tfa9865->regmap, TFA9865_SYS_CTRL0,', power_up)
+        # AMPE requires both powered and unmuted; mute_stream only touches AMPE.
+        update = code.split('static int tfa9865_update_ampe', 1)[1].split(
+            'static int tfa9865_ampe_event', 1)[0]
+        self.assertIn('tfa9865->powered && tfa9865->unmuted', update)
+        self.assertNotIn('PWDN', update)
+        self.assertIn('update_bits(tfa9865->regmap, TFA9865_SYS_CTRL0,', update)
 
-    def test_wireplumber_leaves_the_card_alone(self):
-        text = (MOBILE / "denniz-no-autosound.conf").read_text()
+
+class PersistentSoundTests(unittest.TestCase):
+    """R20: the card stays visible to apps, with no rule or sound at boot/login."""
+
+    def test_wireplumber_keeps_the_card_available_without_autoplay(self):
+        text = (MOBILE / "denniz-sound.conf").read_text()
         recipe = (MOBILE / "APKBUILD").read_text()
-        self.assertIn('"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/90-denniz-no-autosound.conf"', recipe)
+        self.assertIn('"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/90-denniz-sound.conf"', recipe)
         self.assertIn("monitor.alsa.rules = [", text)
-        self.assertIn("device.disabled = true", text)
+        self.assertIn("device.disabled = false", text)
+        self.assertNotIn("device.disabled = true", text)
+        self.assertNotIn("denniz-no-autosound.conf", recipe)
+        self.assertFalse((MOBILE / "denniz-no-autosound.conf").exists())
         # api.alsa.card.name is the short name of the card, which the machine driver sets
         name = re.search(r'api\.alsa\.card\.name = "([^"]+)"', text).group(1)
         self.assertIn(f'#define CARD_NAME\t"{name}"', new_file(CARD_DRIVER))
         self.assertLess(len(name), 32)
+
+    def test_no_autoplay_service_or_login_sound_is_added(self):
+        recipe = (MOBILE / "APKBUILD").read_text()
+        self.assertNotIn("autoplay", recipe)
+        self.assertNotIn("beep", recipe)
+        self.assertNotIn("paplay", recipe)
+        self.assertNotIn("sound.target", recipe)
+        session = (MOBILE / "denniz-ui-session").read_text()
+        self.assertIn("libcanberra-login-sound.desktop", session)
+        self.assertIn("Hidden=true", session)
 
 
 class TfaPrivateFirmwareTests(unittest.TestCase):
@@ -1083,6 +1157,42 @@ class AudioR19DocTests(unittest.TestCase):
         self.assertIn("## 22. R19", checklist)
         self.assertIn("builtin_Mic_Mic1", checklist)
         self.assertIn("mic-type-0", checklist)
+
+class AudioR20DocTests(unittest.TestCase):
+    def test_document_records_the_r20_persistent_profile_and_stream_gating(self):
+        text = DOC.read_text()
+        for marker in (
+            "R20",
+            "oneplus-denniz-mobile",
+            "0.1-r8",
+            "denniz-sound.conf",
+            "denniz-no-autosound.conf",
+            "device.disabled = false",
+            "acp_card_set_profile",
+            "Speakers Switch",
+            "PWDN",
+            "tfa9873_amp_event",
+            "SND_SOC_DAPM_OUT_DRV_E",
+            "SND_SOC_DAPM_STREAM_START",
+            "libcanberra-login-sound.desktop",
+            "alsaucm",
+            "QEMU",
+            "unproven",
+        ):
+            self.assertIn(marker, text)
+        checklist = (REPO / "docs/PHONE-TEST-CHECKLIST.md").read_text()
+        self.assertIn("## 23. R20", checklist)
+        for marker in (
+            "0.1-r8",
+            "oneplus-denniz-mobile (0.1-r7 -> 0.1-r8)",
+            "90-denniz-sound.conf",
+            "PWDN",
+            "libcanberra-login-sound.desktop",
+            "Restore",
+            "alsaucm",
+        ):
+            self.assertIn(marker, checklist)
+
 
 if __name__ == "__main__":
     unittest.main()

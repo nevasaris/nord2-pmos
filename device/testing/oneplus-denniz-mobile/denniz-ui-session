@@ -9,6 +9,13 @@ export WLR_DRM_DEVICES="$card" WLR_BACKENDS=drm,libinput
 export G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=/usr/share/denniz/display-panels
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME MOZ_ENABLE_WAYLAND=1
 
+# The GNOME login-sound autostart matches XDG_CURRENT_DESKTOP=Phosh:GNOME and
+# would play through the now-available sound card. Mask it for this session.
+autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
+mkdir -p "$autostart" &&
+	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Login Sound' 'Hidden=true' \
+		> "$autostart/libcanberra-login-sound.desktop"
+
 case "$RENDERER" in
 	software)
 		# The compositor uses pixman and never opens the GPU. Programs that need OpenGL get llvmpipe.

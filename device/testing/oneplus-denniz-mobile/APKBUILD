@@ -2,7 +2,7 @@
 maintainer=""
 pkgname=oneplus-denniz-mobile
 pkgver=0.1
-pkgrel=7
+pkgrel=8
 pkgdesc="Phosh on the usable part of the OnePlus Nord 2 5G panel, with supervised first tests"
 url="https://postmarketos.org"
 arch="aarch64"
@@ -67,7 +67,7 @@ source="
 	mt6893_mt6359_denniz.conf
 	denniz-HiFi.conf
 	denniz-Speaker.conf
-	denniz-no-autosound.conf
+	denniz-sound.conf
 	"
 builddir="$srcdir"
 
@@ -100,8 +100,8 @@ package() {
 		"$pkgdir/usr/share/alsa/ucm2/OnePlus/Denniz/HiFi.conf"
 	install -Dm644 denniz-Speaker.conf \
 		"$pkgdir/usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf"
-	install -Dm644 denniz-no-autosound.conf \
-		"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/90-denniz-no-autosound.conf"
+	install -Dm644 denniz-sound.conf \
+		"$pkgdir/usr/share/wireplumber/wireplumber.conf.d/90-denniz-sound.conf"
 
 	# Touch loads only after its supervised test. The shell itself is not enabled: "denniz-ui enable".
 	mkdir -p "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" "$pkgdir/etc/systemd/system" \
@@ -119,7 +119,7 @@ sha512sums="
 dee3fa02e864ef0d247c14bc12470a44bfd1787db94ed054f9e5c764f5f3dbe438fb1d0aea6cca5765232edd3af3fd048c9ee1f0fee5fb86abe12a2bc866d352  denniz-usb
 7cab93015703299bf922ee76e1df33b448c688eb485dbfa7ec15512b8bb69b3069366a60866a1700b28bbb8ee25d52fbf7de8ec85bd2226d5de866aefa7b134c  denniz-guard
 0de0dc8e9034bda9a9d41fa2b321b04d32b73dba8bbf5bb5d22a3c34fe9a27faf3a6bfbc52da9bb8ac6e0e431f676c36044f4c27d153dda0e94918c808ce01f7  denniz-ui-prepare
-42311387b1a124298c4caa6cc983273a296c39507e01bdbdff49823381672f69760220d4f61b42e1fce27861146514c778032857a04c06de9b7f53edf4d7426e  denniz-ui-session
+af3f6245ec816c49a0c63abeb024af240316b71b8c4ec0f019868ffed5c1440ae703486a4fc8cdf3f40776e873439e458f3d983753304a0978f70760afa42579  denniz-ui-session
 8ccfffe5d8abe6d3bf7973de511401ed76b4d9c778229a1223314cbda2dccef2660485cf999ccd9d09dda028a0f17a32732001f352e828e6037493ed52534856  denniz-ui.service
 80515b15e9deca6d7b02377d821eab17bf77a8a1b62596497dcc30df4f29da3508abf56a78aea1dc86848070580e56f36b2fa29825bd157d4d265c9b3e0d11fd  denniz-guard.service
 110734c926c8f95063a7ec182c15f1cb328a8badb4fbeec006ed8de2a3ab79b8534ee29b2b6a579e03c35c755fdd2040717f17d3c9279e7c34311a565bd4dc8b  denniz-touch.service
@@ -131,6 +131,6 @@ b49ae0af1fc8b97625de16612d7e565a4747605f435a36f77c8097a111db467ad7e27b6f8a435f54
 645eaa22d7000cebd5cbf69b48b0a87e0491fec1a5e7082176f3f10166ca25f7cc76844af11d5ee2751215f470a0e4bcc2eba9c449d73eccf05e7977de5c3a39  90_oneplus-denniz-mobile.gschema.override
 9e870c9706ed19ebf1ea8cae11ba9985a50e5c9937de994268f6ffec553a5206aac23c90c285cdd403d98c6623b8e298c7875c1e9196443ef56bf51e2da73607  mt6893_mt6359_denniz.conf
 95fdc5467118ed8d23ac5d4c01e6e662fe152550b97ae6620b4aea1b8da440cea2e12876786cb1972af3c88133e03d3db44fa9d2c57a46a8f6bb749f2fabb90d  denniz-HiFi.conf
-1073fa28315f60193f1dd68f76d690975e05a3f60bbc77760b74921be4177d7f0878fcf53e7ee4a0c6e807f32e3b8e4b50cbffff1ad1da1a714a71dc7f8468da  denniz-Speaker.conf
-6aa6a531570d6fd0c313ecdf4b5b5fc0f9c090087caea762af0b07327b9cf5d7ee5e1eff7cb4a91337457023826b2b92ca203bdfe5ff405c05602721d357803e  denniz-no-autosound.conf
+2dd8422980a07edbbf30bb40b4daa5296c490f9db1bf5db497f8e074a3b043448564e74b6ede386fb98281dc14758dbc7153b958afcd8d1665a412f69e5139b6  denniz-Speaker.conf
+f22deec11a63c5563d5a0643de5c855c9694cb85e84e6abec00f89f27aea73c661e41607e27fec811c69a02283bf74b346b978c987331b5ee41dd530548e3a4f  denniz-sound.conf
 "

@@ -275,9 +275,12 @@ class ToolTests(unittest.TestCase):
             connector = connector.rename(connector.with_name(f"card0-{name}"))
             result = subprocess.run(["sh", script], capture_output=True, text=True, timeout=30, env=dict(
                 os.environ, DENNIZ_SYS=str(self.sys), DENNIZ_LIB=str(MOBILE / "denniz-lib.sh"),
-                DENNIZ_CONF=str(MOBILE / "mobile.conf"), XDG_RUNTIME_DIR=str(run)))
+                DENNIZ_CONF=str(MOBILE / "mobile.conf"), XDG_RUNTIME_DIR=str(run),
+                XDG_CONFIG_HOME=str(self.tmp / "config")))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"[output:{name}]\nscale = 2\n", (run / "denniz/phoc.ini").read_text())
+            mask = self.tmp / "config/autostart/libcanberra-login-sound.desktop"
+            self.assertIn("Hidden=true\n", mask.read_text())
         folder = re.search(r"^G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=(.*)$",
                            result.stdout, re.M).group(1)
         self.assertIn(f'"$pkgdir{folder}/oneplus,denniz.json"', (MOBILE / "APKBUILD").read_text())
