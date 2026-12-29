@@ -82,7 +82,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=21\n", recipe)
+        self.assertIn("pkgrel=20\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -508,7 +508,7 @@ class AudioAmpPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-amp.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-mic.patch\n"),
                         recipe.index("denniz-audio-amp.patch\n"))
-        self.assertIn("pkgrel=21\n", recipe)
+        self.assertIn("pkgrel=20\n", recipe)
 
     def test_amp_patch_files_and_scope(self):
         headers = re.findall(r"^--- (?:a/|/dev/null)", AMP_PATCH.read_text(), re.MULTILINE)
@@ -642,7 +642,7 @@ class AudioSpeakerPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-speaker.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-amp.patch\n"),
                         recipe.index("denniz-audio-speaker.patch\n"))
-        self.assertIn("pkgrel=21\n", recipe)
+        self.assertIn("pkgrel=20\n", recipe)
 
     def test_speaker_patch_files_and_scope(self):
         added_headers = re.findall(r"^\+\+\+ b/([^\t\n]+)", SPEAKER_PATCH.read_text(), re.MULTILINE)

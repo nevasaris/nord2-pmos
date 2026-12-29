@@ -8,21 +8,21 @@
  #include <linux/completion.h>
  #include <linux/delay.h>
  #include <linux/device.h>
-@@ -285,6 +286,55 @@ struct mtk_i2c_ac_timing {
+@@ -285,6 +286,53 @@ struct mtk_i2c_ac_timing {
  	u16 sda_timing;
  };
  
-+/* DIAGNOSTIC BUILD ONLY (R16-DIAG2): read-only evidence for the TFA9874 timeout on i2c8. Not for production. */
++/* DIAGNOSTIC BUILD ONLY (R16-DIAG1): read-only evidence for the TFA9874 timeout on i2c8. Not for production. */
 +#define DENNIZ_DIAG_I2C8_BASE	0x11d04000
 +#define DENNIZ_DIAG_AP_BANK	0x100	/* vendor ch_offset_default */
-+#define DENNIZ_DIAG_MCU_INTR	0x40	/* vendor V2_OFFSET_MCU_INTR, in either bank */
++#define DENNIZ_DIAG_AP_MCU_INTR	(DENNIZ_DIAG_AP_BANK + 0x40)
++#define DENNIZ_DIAG_AP_ERROR	(DENNIZ_DIAG_AP_BANK + 0x84)
 +#define DENNIZ_DIAG_DMA_DEBUG	0x50
 +#define DENNIZ_DIAG_REPORTS	4	/* ID reads reported per boot */
 +
 +/*
 + * Only registers that both the vendor timeout dump reads in the AP bank and
-+ * i2c_dump_register() reads in the base bank. DATA_PORT is never read, nor is
-+ * ERROR (AP + 0x84): no source shows that reading it keeps it.
++ * i2c_dump_register() reads in the base bank. DATA_PORT is never read.
 + */
 +static const struct {
 +	const char *name;
@@ -47,24 +47,22 @@
 +
 +struct denniz_diag {
 +	unsigned int left;		/* reports left; 0 on every other controller */
-+	int irq;
 +	bool armed;			/* ISR samples only during the ID read */
 +	bool ready;			/* report wanted once the transfer returns */
 +	bool sampled;			/* registers below are from a timeout */
 +	u32 irqs;
 +	u16 irq_or, irq_last;
 +	unsigned long jiffies_left;
-+	bool main_on, dma_on, irq_pending, irq_masked;
-+	int irq_err;
++	bool main_on, dma_on;
 +	u16 base[ARRAY_SIZE(denniz_diag_regs)], ap[ARRAY_SIZE(denniz_diag_regs)];
-+	u16 clock_div, base_mcu_intr, ap_mcu_intr;
++	u16 clock_div, ap_mcu_intr, ap_error;
 +	u32 dma_int_flag, dma_int_en, dma_en, dma_rst, dma_con, dma_tx_len, dma_rx_len, dma_debug;
 +};
 +
  struct mtk_i2c {
  	struct i2c_adapter adap;	/* i2c host adapter */
  	struct device *dev;
-@@ -310,6 +360,7 @@ struct mtk_i2c {
+@@ -310,6 +358,7 @@ struct mtk_i2c {
  	bool ignore_restart_irq;
  	struct mtk_i2c_ac_timing ac_timing;
  	const struct mtk_i2c_compatible *dev_comp;
@@ -72,7 +70,7 @@
  };
  
  /**
-@@ -1000,6 +1051,87 @@ static void i2c_dump_register(struct mtk
+@@ -1000,6 +1049,82 @@ static void i2c_dump_register(struct mtk
  		readl(i2c->pdmabase + OFFSET_RX_4G_MODE));
  }
  
@@ -87,11 +85,9 @@
 +static void denniz_diag_arm(struct mtk_i2c *i2c)
 +{
 +	unsigned int left = i2c->diag.left - 1;
-+	int irq = i2c->diag.irq;
 +
 +	memset(&i2c->diag, 0, sizeof(i2c->diag));
 +	i2c->diag.left = left;
-+	i2c->diag.irq = irq;
 +	i2c->diag.ready = true;
 +	WRITE_ONCE(i2c->diag.armed, true);
 +}
@@ -104,16 +100,14 @@
 +
 +	d->jiffies_left = jiffies_left;
 +	if (!jiffies_left) {
-+		d->irq_err = irq_get_irqchip_state(d->irq, IRQCHIP_STATE_PENDING, &d->irq_pending) ?:
-+			     irq_get_irqchip_state(d->irq, IRQCHIP_STATE_MASKED, &d->irq_masked);
 +		for (i = 0; i < ARRAY_SIZE(denniz_diag_regs); i++) {
 +			d->base[i] = mtk_i2c_readw(i2c, denniz_diag_regs[i].reg);
 +			d->ap[i] = readw(i2c->base + DENNIZ_DIAG_AP_BANK +
 +					 i2c->dev_comp->regs[denniz_diag_regs[i].reg]);
 +		}
 +		d->clock_div = mtk_i2c_readw(i2c, OFFSET_CLOCK_DIV);
-+		d->base_mcu_intr = readw(i2c->base + DENNIZ_DIAG_MCU_INTR);
-+		d->ap_mcu_intr = readw(i2c->base + DENNIZ_DIAG_AP_BANK + DENNIZ_DIAG_MCU_INTR);
++		d->ap_mcu_intr = readw(i2c->base + DENNIZ_DIAG_AP_MCU_INTR);
++		d->ap_error = readw(i2c->base + DENNIZ_DIAG_AP_ERROR);
 +		d->dma_int_flag = readl(i2c->pdmabase + OFFSET_INT_FLAG);
 +		d->dma_int_en = readl(i2c->pdmabase + OFFSET_INT_EN);
 +		d->dma_en = readl(i2c->pdmabase + OFFSET_EN);
@@ -139,28 +133,27 @@
 +
 +	WRITE_ONCE(d->armed, false);	/* still set if the transfer failed before the wait */
 +	d->ready = false;
-+	dev_info(i2c->dev, "R16-DIAG2 id-read addr=%02x ret=%d irqs=%u irq_or=%04x irq_last=%04x jiffies_left=%lu/%d reports_left=%u\n",
++	dev_info(i2c->dev, "R16-DIAG1 id-read addr=%02x ret=%d irqs=%u irq_or=%04x irq_last=%04x jiffies_left=%lu/%d reports_left=%u\n",
 +		 addr, ret, d->irqs, d->irq_or, d->irq_last, d->jiffies_left, i2c->adap.timeout, d->left);
 +	if (!d->sampled)
 +		return;
-+	dev_info(i2c->dev, "R16-DIAG2 clk main=%lu on=%d dma_on=%d gic pending=%d masked=%d err=%d src_div=%u bus=%u want TIMING=%04x LTIMING=%04x EXT_CONF=%04x HS=%04x CLOCK_DIV=%04x\n",
++	dev_info(i2c->dev, "R16-DIAG1 clk main=%lu on=%d dma_on=%d src_div=%u bus=%u want TIMING=%04x LTIMING=%04x EXT_CONF=%04x HS=%04x CLOCK_DIV=%04x\n",
 +		 clk_get_rate(i2c->clocks[I2C_MT65XX_CLK_MAIN].clk), d->main_on, d->dma_on,
-+		 d->irq_pending, d->irq_masked, d->irq_err,
 +		 i2c->clk_src_div, i2c->speed_hz, i2c->ac_timing.htiming, i2c->ac_timing.ltiming,
 +		 i2c->ac_timing.ext, i2c->ac_timing.hs, i2c->ac_timing.inter_clk_div);
 +	for (i = 0; i < ARRAY_SIZE(denniz_diag_regs); i++)
 +		n += scnprintf(line + n, sizeof(line) - n, " %s=%04x/%04x",
 +			       denniz_diag_regs[i].name, d->base[i], d->ap[i]);
-+	dev_info(i2c->dev, "R16-DIAG2 base/ap%s\n", line);
-+	dev_info(i2c->dev, "R16-DIAG2 base CLOCK_DIV=%04x base/ap MCU_INTR=%04x/%04x apdma INT_FLAG=%x INT_EN=%x EN=%x RST=%x CON=%x TX_LEN=%x RX_LEN=%x DEBUG=%x\n",
-+		 d->clock_div, d->base_mcu_intr, d->ap_mcu_intr, d->dma_int_flag, d->dma_int_en, d->dma_en,
++	dev_info(i2c->dev, "R16-DIAG1 base/ap%s\n", line);
++	dev_info(i2c->dev, "R16-DIAG1 base CLOCK_DIV=%04x ap MCU_INTR=%04x ERROR=%04x apdma INT_FLAG=%x INT_EN=%x EN=%x RST=%x CON=%x TX_LEN=%x RX_LEN=%x DEBUG=%x\n",
++		 d->clock_div, d->ap_mcu_intr, d->ap_error, d->dma_int_flag, d->dma_int_en, d->dma_en,
 +		 d->dma_rst, d->dma_con, d->dma_tx_len, d->dma_rx_len, d->dma_debug);
 +}
 +
  #define MTK_I2C_FIFO_DEPTH 8
  
  /* denniz: PIO transfer through the 8-byte FIFO, for controllers without an APDMA channel. One message (or one
-@@ -1094,6 +1226,9 @@ static int mtk_i2c_do_transfer(struct mt
+@@ -1094,6 +1219,9 @@ static int mtk_i2c_do_transfer(struct mt
  	if (i2c->fifo_only)
  		return mtk_i2c_do_transfer_fifo(i2c, msgs, left_num);
  
@@ -170,7 +163,7 @@
  	i2c->irq_stat = 0;
  
  	if (i2c->auto_restart)
-@@ -1282,6 +1417,9 @@ static int mtk_i2c_do_transfer(struct mt
+@@ -1282,6 +1410,9 @@ static int mtk_i2c_do_transfer(struct mt
  	ret = wait_for_completion_timeout(&i2c->msg_complete,
  					  i2c->adap.timeout);
  
@@ -180,7 +173,7 @@
  	/* Clear interrupt mask */
  	mtk_i2c_writew(i2c, ~(restart_flag | I2C_HS_NACKERR | I2C_ACKERR |
  			    I2C_ARB_LOST | I2C_TRANSAC_COMP), OFFSET_INTR_MASK);
-@@ -1327,6 +1465,7 @@ static int mtk_i2c_transfer(struct i2c_a
+@@ -1327,6 +1458,7 @@ static int mtk_i2c_transfer(struct i2c_a
  {
  	int ret;
  	int left_num = num;
@@ -188,7 +181,7 @@
  	bool write_then_read_en = false;
  	struct mtk_i2c *i2c = i2c_get_adapdata(adap);
  
-@@ -1393,6 +1532,8 @@ static int mtk_i2c_transfer(struct i2c_a
+@@ -1393,6 +1525,8 @@ static int mtk_i2c_transfer(struct i2c_a
  
  err_exit:
  	clk_bulk_disable(I2C_MT65XX_CLK_MAX, i2c->clocks);
@@ -197,7 +190,7 @@
  err_regulator:
  	if (i2c->adap.bus_regulator)
  		regulator_disable(i2c->adap.bus_regulator);
-@@ -1415,6 +1556,11 @@ static irqreturn_t mtk_i2c_irq(int irqno
+@@ -1415,6 +1549,11 @@ static irqreturn_t mtk_i2c_irq(int irqno
  	 * i2c->irq_stat need keep the two interrupt value.
  	 */
  	i2c->irq_stat |= intr_stat;
@@ -209,7 +202,7 @@
  
  	if (i2c->ignore_restart_irq && (i2c->irq_stat & restart_flag)) {
  		i2c->ignore_restart_irq = false;
-@@ -1472,12 +1618,14 @@ static int mtk_i2c_probe(struct platform
+@@ -1472,12 +1611,14 @@ static int mtk_i2c_probe(struct platform
  	int ret = 0;
  	struct mtk_i2c *i2c;
  	int i, irq, speed_clk;
@@ -225,7 +218,7 @@
  	if (IS_ERR(i2c->base))
  		return PTR_ERR(i2c->base);
  
-@@ -1586,6 +1734,17 @@ static int mtk_i2c_probe(struct platform
+@@ -1586,6 +1727,16 @@ static int mtk_i2c_probe(struct platform
  		goto err_bulk_unprepare;
  	}
  
@@ -235,8 +228,7 @@
 +	    !of_property_read_u32(pdev->dev.of_node, "ch_offset_default", &ap_bank) &&
 +	    ap_bank == DENNIZ_DIAG_AP_BANK) {
 +		i2c->diag.left = DENNIZ_DIAG_REPORTS;
-+		i2c->diag.irq = irq;
-+		dev_info(&pdev->dev, "R16-DIAG2 DIAGNOSTIC KERNEL, not for production: %pOF, %u TFA9874 ID reads will be reported\n",
++		dev_info(&pdev->dev, "R16-DIAG1 DIAGNOSTIC KERNEL, not for production: %pOF, %u TFA9874 ID reads will be reported\n",
 +			 pdev->dev.of_node, i2c->diag.left);
 +	}
 +
