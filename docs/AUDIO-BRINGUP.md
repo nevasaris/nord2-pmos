@@ -14,7 +14,8 @@ patch, linux `pkgrel=16`); phone not touched, non-zero capture still unproven.**
 plus the pending v3 TFA9873/TFA9874 support (`denniz-audio-amp` patch, linux
 `pkgrel=17`) and describes the two TFA9874s on i2c8, without an I2S3 link or
 speaker route; the proprietary `tfa98xx.cnt` container is still required and
-unavailable, so the speakers stay silent and unproven.**
+not yet in the package (a read-only copy from the phone is now staged locally,
+see R16a), so the speakers stay silent and unproven.**
 This note records the real hardware, what the mainline/fork kernel and packages
 have, what was changed locally, and the supervised phone test results.
 
@@ -584,6 +585,53 @@ safely with the container's boost/protection settings. Only a supervised phone
 test with the owner's own container can prove those; without the container the
 speakers remain silent by design. No full kernel/image build, `make verify`,
 QEMU boot, package build, install, flash or phone contact was done.
+
+### R16a: vendor `tfa98xx.cnt` located on the phone and staged read-only (2026-12-29)
+
+Owner approved a read-only look at the phone for the vendor container. **No
+phone writes, mounts, flashes, installs or reboots**; the phone stayed on the R14
+image (kernel `7.3.3-oneplus-denniz #1`, up 22 min, USB/SSH on 172.16.42.1,
+`bq28z610` 29.0 °C / 98% Not charging, SoC zones 33.5–38.0 °C, limit 60 °C).
+
+- **`/odm` is absent on the pmOS root.** `ls /odm` fails and the mounted root
+  (`/dev/loop0p2`, ext4) has no `odm`; `find / -name "tfa98xx*.cnt"` returns
+  nothing. The vendor partitions are not mounted.
+- **Found in the unmounted `super` partition.** `/dev/disk/by-partlabel/super`
+  is `/dev/sdc55` (10.2 GiB raw GPT `super` partition, not an LP block device
+  node). Its first 4 KiB are reserved; the LP geometry magic is at 0x1000 and
+  the primary LP metadata header (`0PLA`, major 10, header size 0x80, valid
+  header and tables SHA-256) is at 0x3000. Parsed metadata lists 13 logical
+  partitions, including `odm` (attributes 0x1, 3456416 sectors = 1769684992
+  bytes, one linear extent at sector 5794816 of `/dev/sdc55`). `odm` is ext4.
+- **Read-only access only.** A loop device was attached read-only with
+  `--offset 2966945792 --sizelimit 1769684992` and inspected with `debugfs`
+  (no mount, no writes to the phone); the loop device was detached afterwards
+  and `losetup -a` shows only the rootfs loop.
+- **File:** `/odm/firmware/tfa98xx.cnt` (in the `odm` ext4; inode 2929, mode
+  0644, size **4163 bytes**, mtime 2022-04-13). Copied by streaming `debugfs
+  cat` over SSH to the PC staging directory
+  `~/nord2-work/private-inputs` (0700) as `tfa98xx.cnt` (0600).
+  **sha256 `LOCAL-ARTIFACT-DIGEST`**.
+  Not committed to git and not in any package.
+- **Container sanity:** starts with ASCII `PM` / header `PM3_01C`; 2 device
+  entries (`ndev=2` at offset 40), device addresses `0x34` and `0x37` matching
+  the two TFA9874 nodes on i2c8, each with 56 items, 47 init bitfields and a
+  `speaker` profile (6 items, 5 bitfields; also `receiver`, `MMI_Test`/
+  `MMI_Test_Q`, `MMI_Rec`, `calibrate.cal`). Re-implementing the `tfa9865.c`
+  `tfa9873_parse_container`/`tfa9873_cnt_collect` bounds and field-range checks
+  passes for both addresses with no out-of-range offsets or fields; the
+  `speaker` profile is present for both. Only short structural metadata was
+  read; no proprietary register values were printed or recorded.
+- **Other firmware present (not copied):** `/firmware/tfa98xx_t0.cnt`
+  (inode 2930, 4171 bytes, alternate variant) and `/firmware/tfa98xx/` with
+  379 `tfa98xx_*_RTP_*.bin` effect files (e.g. ringtones/notifications, up to
+  ~5.6 MB each). The mainline no-DSP tfa9865 driver needs only `tfa98xx.cnt`.
+
+Next step (separate change/approval): stage the container in the private
+`firmware-oneplus-denniz-private` package as `/usr/lib/firmware/tfa98xx.cnt`,
+then add the I2S3 DAI link and UCM `Speaker` path per the R16 plan. Still
+unproven: both amplifiers binding and parsing this exact container on hardware,
+and the container's boost/protection limits for this board.
 
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 
