@@ -10,6 +10,11 @@ card; R13 added the card and codec modalias autoload. **R15 (offline only,
 2026-12-29) adds the missing MTKAIF protocol 2 + MISO phase calibration in the
 machine driver and selects the analog mic type (ACC) in DT (`denniz-audio-mic`
 patch, linux `pkgrel=16`); phone not touched, non-zero capture still unproven.**
+**R16 (offline only, 2026-12-29) backports the accepted mainline TFA9865 driver
+plus the pending v3 TFA9873/TFA9874 support (`denniz-audio-amp` patch, linux
+`pkgrel=17`) and describes the two TFA9874s on i2c8, without an I2S3 link or
+speaker route; the proprietary `tfa98xx.cnt` container is still required and
+unavailable, so the speakers stay silent and unproven.**
 This note records the real hardware, what the mainline/fork kernel and packages
 have, what was changed locally, and the supervised phone test results.
 
@@ -47,7 +52,7 @@ Kernel base: MT6891-Mainline `LOCAL-ARTIFACT-DIGEST`, version 7.3.3
 | MT6359 codec | Present and enabled only when `CONFIG_SND_SOC_MT6359` is set; depends on `MTK_PMIC_WRAP`; needs an `audio-codec` child under the PMIC node | `sound/soc/codecs/mt6359.c:2862-2915`, `sound/soc/codecs/Kconfig:2849`, `drivers/mfd/mt6397-core.c:247` |
 | MT6359 accdet | Present (`SND_SOC_MT6359_ACCDET`), defaults match the vendor ACCDET values | `sound/soc/codecs/mt6359-accdet.c:543-670`, `Kconfig:2856` |
 | MT6893 machine card | **Only the Xiaomi chopin card**: `mediatek,mt6893-mt6359` → two CS35L41 on i2c6 0x40/0x42, Kconfig selects `SND_SOC_CS35L41_I2C`; MT6359 mic path not wired | `sound/soc/mediatek/mt8192/mt6893-mt6359.c:3-12,355-357`; `sound/soc/mediatek/Kconfig:300-310` |
-| TFA9874 | **No mainline driver.** `tfa989x` only matches TFA9890/9895/9897 (`tfa989x.c:406-409`, revisions `:50-52`); `tfa9879` is another part; current mainline `tfa9865.c` requires family `0x98`/revision `0x66` (`:52-53,384`), not TFA9874 (`0x74`). Vendor driver needs the calibration/DSP container `/odm/firmware/tfa98xx.cnt` (`tfa98xx.c:112-117`, `tfa_init.c:887-970`) which is not in the pmOS firmware package | `sound/soc/codecs/tfa989x.c`, `tfa9879.c`; OP-T-mod paths above |
+| TFA9874 | **No merged mainline/fork driver.** `tfa989x` only matches TFA9890/9895/9897 (`tfa989x.c:406-409`, revisions `:50-52`); `tfa9879` is another part; mainline `tfa9865.c` as shipped in 7.3.3 only supports TFA9865 family `0x98`/revision `0x66` (`:52-53,384`), not TFA9874 (`0x74`). **Update R16:** the public v3 series *ASoC: mediatek: Add MT6983 audio* (2026-12-16, patches 7, 14, 15; `20261217-aries-audio-v3-0-d756b6ec56c3@yahoo.com`, still unmerged) adds TFA9873/TFA9874 to `tfa9865.c` and is backported here. It still needs the proprietary container `/odm/firmware/tfa98xx.cnt` (`tfa98xx.c:112-117`, `tfa_init.c:887-970`), which is not in the pmOS firmware package | `sound/soc/codecs/tfa989x.c`, `tfa9879.c`; OP-T-mod paths above; v3 series |
 | Speaker amp init | **Risky without vendor firmware/calibration.** The chopin card uses Cirrus boost/register settings; TFA9874 init and speaker calibration are vendor-specific. Writing wrong boost/DSP values can damage a speaker | `docs/R6-MOBILE.md:77`; `tfa_init.c:887-970`; `tfa98xx.c:3770-3784` |
 
 ## 3. What this port has today
@@ -404,10 +409,10 @@ first, use the established recovery route; never a plain `reboot`.
    limits are crossed: apk downgrade linux to `7.3.3-r15` (mobile stays
    `0.1-r4`) and restore the R14 recovery image if needed.
 
-**What remains unproven.** That the MTKAIF calibration converges on this board
-and that `Capture_1` now returns non-zero microphone audio (only a phone test
-proves it; offline proves compile/DT only). Hardware micbias at 1.9 V versus
-the vendor's 2500 mV request, ACC versus an ECM/DCC mic type, the default
+**What remains unproven (R15 mic step).** That the MTKAIF calibration converges
+on this board and that `Capture_1` now returns non-zero microphone audio (only a
+phone test proves it; offline proves compile/DT only). Hardware micbias at 1.9 V
+versus the vendor's 2500 mV request, ACC versus an ECM/DCC mic type, the default
 0 dB PGA gain (`PGA1 Volume`), mic quality/noise, and back-mic AIN2/AIN3 are
 not measured. Audible silence of `Mute Playback` was not listened to remotely.
 Speakers/earpiece/headphone/USB-C headset remain silent; no TFA9874 driver or
@@ -415,14 +420,181 @@ Speakers/earpiece/headphone/USB-C headset remain silent; no TFA9874 driver or
 install or phone contact was done. Stop and rollback on any unexpected sound,
 error, warning or thermal rise.
 
+### R16: TFA9874 amplifier support backported from the upstream tfa9865 v3 series (offline only, 2026-12-29)
+
+`denniz-audio-amp.patch` (linux package `pkgrel=17`, applied after
+`denniz-audio-mic.patch`) adds the upstream TFA98xx no-DSP amplifier driver and
+its binding, and describes the two TFA9874s on i2c8. **Phone not touched**: no
+install, flash, push, reboot or full build. The proprietary `tfa98xx.cnt`
+container is still not available, so the speakers/earpiece stay silent.
+
+**What the TFA9874 needs (upstream sources and datasheet-level headers).**
+Research checked our 7.3.3 fork (`b47fa6cd`), current Linux master, the GPL-2.0
+NXP driver (`nxpsw/tfa98xx`) and the OnePlus/OP-T-mod vendor driver:
+
+- **No merged mainline driver for TFA9874.** `tfa989x` handles TFA9890/9895/
+  9897 (TFA1 family); `tfa9879` is an older part with a different register
+  map; `tfa9865.c` as merged only handles TFA9865 family `0x98`/rev `0x66`.
+- **Pending v3 series adds TFA9874.** *ASoC: mediatek: Add MT6983 audio* by
+  Venkat Yadlapati, v3 2026-12-16 (`20261217-aries-audio-v3-0-d756b6ec56c3@
+  yahoo.com`, patchwork series 1245962, patches 7/14/15), extends `tfa9865.c`
+  with `nxp,tfa9873` and `nxp,tfa9874` (`tfa9873_data`/`tfa9874_data`,
+  `tfa9873_init`). It uses the TFA9865 control register set and reports the
+  TFA9874 revision low byte `0x74`, with MTP revisions `0xa`/`0xb`/`0xc`
+  selecting the same NXP "optimal settings" tables as `tfa_init.c:887-970`
+  (`tfa9874_a0/b0/c0_opt`). At research time patchwork marked the series
+  `new`, not merged; it is the best available backport candidate and is what
+  this patch backports (mainline `tfa9865.c` base from the accepted v3 series
+  of 2026-11-19, plus v3 patches 7/14/15).
+- **No internal DSP; container firmware is required.** TFA9874 is a DSP-less
+  ("probus"/host-DSP) amplifier. The pending driver has no fixed TFA9874
+  initialization sequence: `tfa9873_init()` calls
+  `request_firmware("tfa98xx.cnt")` (overridable by DT `firmware-name`), parses
+  the NXP container's device entry for that I2C address and its `speaker`
+  profile, and powers up only after both are found. The container supplies the
+  board settings: TDM slot mapping, boost converter trip levels, gain and
+  protection limits (bitfield writes, format undocumented; parser bounds-checks
+  each offset and field). Without the file, probe fails before any register
+  write and the amplifier stays in its POR power-down state. Speaker
+  protection runs on the external host DSP and is explicitly **not supported**
+  by this driver; it relies on the container's hardware protection values, so
+  guessing boost/protection registers is not safe.
+- **Power/reset.** Both amplifiers are on i2c8 at 0x34 and 0x37; reset lines are
+  GPIO 111 (right/bottom amplifier, vendor `tfa_channel = 1`) and GPIO 148
+  (left/top, `tfa_channel = 0`), active high in the vendor overlay (`reset-gpio =
+  <&pio 111 0>` / `<&pio 148 0>`). The backported driver requests reset with
+  `GPIOD_OUT_HIGH`, pulses it and releases to low, then waits 5 ms for TFA9874
+  (vendor driver pulses 5 ms high then 5 ms low); it does not enable the
+  amplifier until DAPM powers it up, which requires a machine-driver DAI link.
+  The vendor driver also requests a 1.8 V `tfa98xx_vdd` regulator; the vendor
+  DT node has no supply property and this backport leaves `vddd-supply` unset
+  (optional in the driver/binding) until the board rail is verified.
+- **Legal source of `tfa98xx.cnt`.** The NXP driver source and the pending
+  series are GPL-2.0/public, but the container is proprietary NXP/device-vendor
+  firmware; it is not in linux-firmware, the postmarketOS firmware package or
+  the public repositories searched. The only known legal source for this
+  handset's own tuning is a read-only copy from the phone's vendor partition
+  `/odm/firmware/tfa98xx.cnt` (vendor driver path `../../odm/firmware/
+  tfa98xx.cnt`), which is a phone action requiring explicit owner approval and
+  was **not** performed; alternatively obtain a licensed container for project
+  20817 from NXP/OnePlus. Keep any such file only in the local
+  `firmware-oneplus-denniz-private` package (proprietary, never publish).
+
+**What is implemented.** `denniz-audio-amp.patch` changes: board DTS (i2c8
+`status = "okay"`, `tfa9874@34`/`tfa9874@37` with `compatible = "nxp,tfa9874"`,
+`reset-gpios = <&pio 111 0>`/`<&pio 148 0>`, `#sound-dai-cells = <0>`, no
+`firmware-name` so the default `tfa98xx.cnt` is used); defconfig
+`CONFIG_SND_SOC_TFA9865=m`; `sound/soc/codecs/Kconfig` (`SND_SOC_TFA9865`,
+selects `FW_LOADER`) and `Makefile`; new `sound/soc/codecs/tfa9865.c`
+(TFA9865/TFA9873/TFA9874 support from the v3 series); and new
+`Documentation/devicetree/bindings/sound/nxp,tfa9865.yaml` (v3 patch 7). There
+is deliberately **no machine-driver I2S3 DAI link, no DAPM route, no
+Speaker/Earpiece UCM device and no speaker output path**: playback remains
+mute-only on `Playback_1`, all MT6359 output muxes stay `Open`, and the codecs
+cannot be powered up by a stream. The driver only resets/identifies the chips
+and attempts to load `tfa98xx.cnt`; with no container its probe returns an
+error before writing any register, so both amplifiers stay in POR power-down
+and silent.
+
+**Plan to audible output after the container is obtained (separate change,
+output muted/disabled by default until the phone test).** (1) Stage the
+verified handset container in the private firmware package as
+`/usr/lib/firmware/tfa98xx.cnt` (or DT `firmware-name`) and confirm both I2C
+addresses and the `speaker` profile parse. (2) Add a machine-driver BE DAI link
+`I2S3` on CPU DAI `I2S3` with the two codec DAIs `tfa9865.8-0034` and
+`tfa9865.8-0037` (`tfa9873-hifi`), TDM/I2S format and slot mapping taken from
+the container, the existing `aud_gpio_i2s3_off/on` pinctrl states, AFE
+`DL1 -> I2S3_CH1/CH2` matrix routing and a UCM `Speaker` device; keep the
+default unmuted state off and expose only a conservative low-volume path until
+the phone test passes. Do not copy the chopin CS35L41 card or its boost values.
+(3) Verify with the vendor tuning that both amplifier addresses are present in
+the container, the speaker impedance range is 5000–8000 mΩ and the protection
+limits are present; never bypass the driver's container requirement.
+
+**Risks.** Wrong, corrupt, missing or different-board `tfa98xx.cnt` could set
+wrong boost/current/protection limits (speaker overdrive, heat or damage);
+container format is undocumented and the parser is best-effort validation, not
+cryptographic authenticity; external-DSP speaker protection (phase/DC/temperature
+limiting) is not implemented by this driver, so only the container's hardware
+settings protect the speakers; the reset GPIO 148 also appears as legacy
+`lcd_bias_enn0_gpio` in the unused vendor `mtkfb` pinctrl state, so a display
+flicker during probe is a stop signal; i2c8 is shared with the FSA4480 at 0x42
+(not instantiated); the 1.8 V amplifier rail (`tfa98xx_vdd`) is not modelled;
+AIN0 capture from R15 remains unproven; and the container is proprietary
+firmware with redistribution limits.
+
+**Offline checks (build-host.example.invalid, 2026-12-29, `~/nord2-work/tfa-research-build`).** Fresh copy
+of the pinned `kernel-dev/pristine` tree in a reused build directory; all 15
+prior patches (through `denniz-audio-mic.patch`) plus the new
+`denniz-audio-amp.patch` applied cleanly; `denniz_defconfig` + `olddefconfig`
+produced `CONFIG_SND_SOC_TFA9865=m`; `sound/soc/codecs/tfa9865.o`,
+`mt6893-mt6359-denniz.o` and `mediatek/mt6893-oneplus-denniz.dtb` compiled with
+exit 0 and no new warning; the object contains `tfa9874_data`, `tfa9873_data`,
+`tfa9873_init` and `request_firmware`; the decompiled DTB has i2c8 `okay` and
+`tfa9874@34`/`@37` with reset cells `0x6f`/`0x94` and `#sound-dai-cells = 0`;
+DT warnings stayed at the 59 pre-existing ones (same set as R14). `make test`
+passes with the new offline checks. Not done: full kernel/Image build, package
+build, `make verify`, QEMU, or any phone contact. `make verify` and a QEMU
+package-upgrade/boot check remain required before the phone because the kernel
+module and DTB changed (AGENTS.md).
+
+**Supervised phone test plan (requires separate owner OK; phone not touched in
+this change).** Preconditions: owner present, phone out of its case on a
+non-flammable surface, cool start below 40 °C SoC and 35 °C battery, known-good
+R15/R14 rollback packages (`linux-oneplus-denniz=7.3.3-r16`/`r15`, mobile
+`0.1-r4`) and R14 recovery image (`r14-boot.img` `801ae24f…`) retained.
+**Stop limits: any SoC zone ≥ 60 °C or battery ≥ 42 °C**, +10 °C from start,
+>5 °C/s rise, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel
+warning/oops, any I2C/PMIC/codec/ASoC error, log flood, unexpected reset,
+swelling, smell or unusual heat. On any stop: do not write, unplug USB first,
+use the established recovery route; never a plain `reboot`.
+
+1. **Safe driver probe pass (no container yet, no audio, read-only).** After an
+owner-approved R16 image (kernel `7.3.3-r17`, mobile `0.1-r4`): keep
+`denniz-ui`/thermal status open and listen from 20 cm. Check dmesg for
+`tfa9865 8-0034`/`8-0037` revision reads and the expected `failed to load
+tfa98xx.cnt` probe error when the file is absent, with no I2C/ASoC error;
+confirm i2c8 is enabled in DT, both `tfa9874` nodes exist, `Playback_1` is
+still mute-only, all output muxes are `Open`, display/touch/Phy stay normal
+(GPIO 148 overlap check), and temps stay flat. Expected: complete silence and
+no amplifier power-up. Any sound, display flicker, error or temperature rise:
+stop and roll back. Do not write mixer controls or start playback in this pass.
+2. **Tiny tone (only after the container is obtained, staged and the I2S3 link
+patch is separately reviewed and approved).** With `denniz-ui` and thermal
+status open, verify both amps bound and the container parsed; enable only the
+new `Speaker` UCM device and play a 0.2–0.3 s, 48 kHz, very low-level 440 Hz
+tone (`-40` to `-30 dBFS`, stereo) through the new path, never full scale and
+never `/dev/urandom` or a music file. Listen from 20 cm for a quiet tone; any
+pop, buzz, rattle, hiss, DC click, unusual voice-coil travel, error or >10 °C
+rise is a stop. Total audible-risk time ≤5 s per attempt and ≤10 s per session;
+re-check temperatures and dmesg after each 0.3 s burst; keep the phone attended.
+3. **Restore.** Stop playback, run `alsaucm -b -c mt6893_mt6359_d set _verb
+HiFi` and disable the `Speaker` device (or power off), confirm all output
+muxes/`HP Mux`/`RCV Mux`/`LOL Mux` are `Open`/off and the amp returns to
+power-down without sound, verify no dmesg error, and only then close the
+session. If anything is wrong, disconnect USB, do not write, and roll back via
+the retained package set and recovery image; never a plain `reboot`. Do not
+leave speakers routed or the amplifier powered between tests.
+
+**Still unproven.** That the backported driver compiles into the full kernel
+image and package, that both TFA9874 chips respond at 0x34/0x37 after reset,
+that GPIO 148 does not disturb the display, that the container parser accepts
+this handset's container, and that I2S3/TDM routing and audible output work
+safely with the container's boost/protection settings. Only a supervised phone
+test with the owner's own container can prove those; without the container the
+speakers remain silent by design. No full kernel/image build, `make verify`,
+QEMU boot, package build, install, flash or phone contact was done.
+
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 
-1. TFA9874 speakers/earpiece: obtain the handset's own `tfa98xx.cnt` container
-   (owner-approved, read-only) and port the vendor NXP driver or find upstream
-   support. This is the only path to internal playback; do not guess register values.
-   The copied `camera_main_two@37` node on i2c8 is removed in this change, offline,
-   because the real TFA9874 left amplifier is also at 0x37 (vendor overlay `:23-31`);
-   i2c8 stays disabled and no amplifier node is added.
+1. TFA9874 speakers/earpiece: R16 backported the upstream tfa9865 v3 TFA9874
+   driver and added the i2c8 nodes (no output path). Obtain the handset's own
+   `tfa98xx.cnt` container (owner-approved, read-only) in the private firmware
+   package, then add the I2S3 DAI link/UCM Speaker path per the R16 plan. This
+   is the only path to internal playback; do not guess register values. The
+   copied `camera_main_two@37` node on i2c8 was removed in the earlier DT change
+   because the real TFA9874 left amplifier is also at 0x37 (vendor overlay
+   `:23-31`).
 2. MT6359 microphone work beyond the R14 safe AIN0 path: verify micbias/mic-type,
    back mic AIN2/AIN3, gains and MTKAIF protocol/calibration.
 3. USB-C analog headset via FSA4480 only after Type-C/analog-audio support exists.

@@ -17,6 +17,7 @@ PATCH = PACKAGE / "denniz-audio-dt.patch"
 CARD_PATCH = PACKAGE / "denniz-audio-card.patch"
 PCM_PATCH = PACKAGE / "denniz-audio-pcm.patch"
 MIC_PATCH = PACKAGE / "denniz-audio-mic.patch"
+AMP_PATCH = PACKAGE / "denniz-audio-amp.patch"
 MOBILE = REPO / "device/testing/oneplus-denniz-mobile"
 UCM_MAIN = MOBILE / "mt6893_mt6359_denniz.conf"
 UCM_HIFI = MOBILE / "denniz-HiFi.conf"
@@ -77,7 +78,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=16\n", recipe)
+        self.assertIn("pkgrel=17\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -486,6 +487,119 @@ class AudioDocTests(unittest.TestCase):
             "60 °C",
             "42 °C",
             "make verify",
+        ):
+            self.assertIn(marker, text)
+
+
+class AudioAmpPatchTests(unittest.TestCase):
+    """R16: TFA9874 support backported from the upstream tfa9865 v3 series."""
+
+    def test_amp_patch_is_packaged_after_the_mic_patch(self):
+        recipe = (PACKAGE / "APKBUILD").read_text()
+        self.assertIn("\tdenniz-audio-amp.patch\n", recipe)
+        digest = hashlib.sha512(AMP_PATCH.read_bytes()).hexdigest()
+        self.assertIn(f"{digest}  denniz-audio-amp.patch\n", recipe)
+        self.assertLess(recipe.index("denniz-audio-mic.patch\n"),
+                        recipe.index("denniz-audio-amp.patch\n"))
+        self.assertIn("pkgrel=17\n", recipe)
+
+    def test_amp_patch_files_and_scope(self):
+        headers = re.findall(r"^--- (?:a/|/dev/null)", AMP_PATCH.read_text(), re.MULTILINE)
+        added_headers = re.findall(r"^\+\+\+ b/([^\t\n]+)", AMP_PATCH.read_text(), re.MULTILINE)
+        self.assertEqual(added_headers, [
+            DTS,
+            DEFCONFIG,
+            "sound/soc/codecs/Kconfig",
+            "sound/soc/codecs/Makefile",
+            "Documentation/devicetree/bindings/sound/nxp,tfa9865.yaml",
+            "sound/soc/codecs/tfa9865.c",
+        ])
+        self.assertEqual(len(headers), len(added_headers))
+
+    def test_dt_adds_only_the_two_tfa9874_nodes_on_i2c8(self):
+        board_added = code_lines(section(DTS, AMP_PATCH))
+        self.assertIn('&i2c8 {', board_added)
+        self.assertIn('status = "okay";', board_added)
+        for marker in (
+            'tfa9874@34 {',
+            'tfa9874@37 {',
+            'compatible = "nxp,tfa9874";',
+            'reg = <0x34>;',
+            'reg = <0x37>;',
+            'reset-gpios = <&pio 111 0>;',
+            'reset-gpios = <&pio 148 0>;',
+            '#sound-dai-cells = <0>;',
+        ):
+            self.assertIn(marker, board_added)
+        self.assertEqual(board_added.count('compatible = "nxp,tfa9874";'), 2)
+        for forbidden in ("sound-dai =", "tfa_channel", "firmware-name",
+                          "i2s3", "I2S3", "cs35l41", "speaker", "amp-supply"):
+            self.assertNotIn(forbidden, board_added)
+
+    def test_driver_is_the_upstream_tfa9865_backport_and_requires_firmware(self):
+        section = new_file("sound/soc/codecs/tfa9865.c", AMP_PATCH)
+        for marker in (
+            '#include <linux/firmware.h>',
+            'TFA9874_REVISION\t\t0x74',
+            'tfa9874_a0_opt',
+            'tfa9874_b0_opt',
+            'tfa9874_c0_opt',
+            'tfa9874_data',
+            'tfa9873_init',
+            'request_firmware(&fw, fw_name, dev)',
+            'device_property_read_string(dev, "firmware-name", &fw_name)',
+            'const char *fw_name = "tfa98xx.cnt", *profile = "speaker";',
+            'tfa9873_parse_container(tfa9865, dev, fw, i2c->addr, profile)',
+            '{ .compatible = "nxp,tfa9874", .data = &tfa9874_data },',
+            'devm_snd_soc_register_component(dev, data->component, data->dai, 1)',
+        ):
+            self.assertIn(marker, section)
+        # Without the container, probe fails before writing the optimal
+        # settings or clearing PWDN: no register write enables the amplifier.
+        init = section.split('static int tfa9873_init', 1)[1].split('static const struct tfa9865_data tfa9873_data', 1)[0]
+        self.assertLess(init.index('request_firmware(&fw, fw_name, dev)'),
+                        init.index('tfa9873_parse_container'))
+        self.assertLess(init.index('tfa9873_parse_container'),
+                        init.index('regmap_set_bits(tfa9865->regmap, TFA9865_SYS_CTRL0'))
+        self.assertNotIn('tfa9873_write_opt(tfa9865)', init)
+
+    def test_binding_and_kconfig_match_the_v3_series(self):
+        yaml = new_file("Documentation/devicetree/bindings/sound/nxp,tfa9865.yaml", AMP_PATCH)
+        self.assertIn("nxp,tfa9865", yaml)
+        self.assertIn("nxp,tfa9873", yaml)
+        self.assertIn("nxp,tfa9874", yaml)
+        self.assertIn("firmware-name:", yaml)
+        kconfig = added("sound/soc/codecs/Kconfig", AMP_PATCH)
+        self.assertIn("config SND_SOC_TFA9865", kconfig)
+        self.assertIn("select FW_LOADER", kconfig)
+        self.assertIn("tfa98xx.cnt", kconfig)
+        makefile = added("sound/soc/codecs/Makefile", AMP_PATCH)
+        self.assertIn("snd-soc-tfa9865-y := tfa9865.o", makefile)
+        self.assertIn("obj-$(CONFIG_SND_SOC_TFA9865)", makefile)
+        self.assertEqual(added(DEFCONFIG, AMP_PATCH).strip(),
+                         "CONFIG_SND_SOC_TFA9865=m")
+
+    def test_document_records_the_r16_tfa9874_research_and_plan(self):
+        text = DOC.read_text()
+        for marker in (
+            "R16",
+            "denniz-audio-amp",
+            "tfa9865",
+            "tfa98xx.cnt",
+            "request_firmware",
+            "firmware-name",
+            "0x74",
+            "nxp,tfa9874",
+            "20261217-aries-audio-v3",
+            "proprietary",
+            "speaker protection",
+            "I2S3",
+            "tiny",
+            "60 °C",
+            "42 °C",
+            "roll back",
+            "make verify",
+            "unproven",
         ):
             self.assertIn(marker, text)
 
