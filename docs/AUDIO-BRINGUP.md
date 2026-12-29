@@ -952,6 +952,28 @@ speaker-protection container limits remain unproven until the supervised tone
 test. Only the offline build and `make test` prove this change; `make verify`,
 QEMU and the phone test remain.
 
+**R16 build result (offline, 2026-12-29, phone not touched):** fresh pipeline
+`build-host.example.invalid:~/nord2-work/denniz-pipeline-r16` built image `EXAMPLE-BUILD-ID` from
+clean commit `REWRITTEN-COMMIT`: `linux-oneplus-denniz-7.3.3-r19`
+(`b0d522a3…`), mobile `0.1-r5` (`f2dd7cf8…`) and device `0.5-r0`
+(`535c8edc…`), with `firmware-oneplus-denniz-private-1-r1` and `mesa` reused
+from R15 with matching input/toolchain digest. `make verify` passed; the built
+DTB `1b033096…` has i2c8 `clock-div = 1`, 400 kHz, clocks
+`<imp_iic_wrap_s 4>, <infracfg_ao 73>` (`0xb6 0x04 0x3c 0x49`), pinctrl
+`denniz_i2c8_pins` (`0x99`) with pinmux `0x7a01 0x7b01` and `bias-pull-up`;
+touch `i2c0` `clock-div = 1`, display connector/FIFO, charging thermal policy
+and all 112 audio/DT/module/UCM/container checks pass (`check_r16.py` 74/74,
+`check_audio.py` 112/112). Signed bundle `build-host.example.invalid:~/nord2-work/denniz-pipeline-r16/upgrade-from-r15`
+(`SHA256SUMS` `40936f40…`) upgrades only linux `7.3.3-r18 -> 7.3.3-r19`
+and keeps mobile `0.1-r5` and the optional tfa container; QEMU R15→R16 upgrade,
+R16 boot, rollback to R15 and R15 boot all pass (`vm-upgrade-r15r16/upgrade-test.log`;
+QEMU uses a plain kernel with no modules and proves package upgrade/rollback
+only). R15 artifacts and `upgrade-from-r14` (`bfca4926…`) are untouched. Phone
+read-only first checks (adapter identified by DT path, not Linux bus number)
+and rollback are documented in [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md)
+section 18; TFA9874 replies, audio, display/touch and charging remain unproven
+until the owner runs those checks on the phone.
+
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 
 1. TFA9874 speakers/earpiece: R16 backported the upstream tfa9865 v3 TFA9874

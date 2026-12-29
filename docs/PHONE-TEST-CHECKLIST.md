@@ -1789,6 +1789,116 @@ R15 next blocker: `tfa9865` probe times out reading the revision at both i2c8 ad
 
 **Risks unproven until the phone test:** both TFA9874s answering at 0x34/0x37 and container parsing; GPIO 148 legacy `lcd_bias_enn0_gpio` overlap causing display flicker; i2c8 sharing with camera EEPROMs; unmodelled 1.8 V `vddd-supply`; computed (not measured) bus speed; I2S3/TDM audible path and container protection limits.
 
+## 18. R16: i2c8 controller fix built, verified and QEMU-tested (offline only, 2026-12-29)
+
+R16 is kernel `linux-oneplus-denniz-7.3.3-r19` (commit `REWRITTEN-COMMIT`, the i2c8 clock/divider/pinmux fix in `denniz-audio-amp.patch`), mobile `oneplus-denniz-mobile-0.1-r5` (unchanged) and optional `firmware-oneplus-denniz-tfa-private-1-r0` (unchanged container). A fresh pipeline root `build-host.example.invalid:~/nord2-work/denniz-pipeline-r16` was provisioned; R15 `~/nord2-work/denniz-pipeline-r15` and all its artifacts/bundles were left untouched. **Phone not touched in this worker:** no contact, install, flash, reboot, playback or push.
+
+| R16 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, commit `REWRITTEN-COMMIT`, clean, `make image` |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r16/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; phone boot image is generated at install; compare unpacked kernel) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Kernel `Image` inside `boot.img`, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Kernel release | `7.3.3-oneplus-denniz` |
+| Denniz DTB SHA-256 (inside built kernel) | `LOCAL-ARTIFACT-DIGEST` (262986 bytes; R15 was `a557ec67…`) |
+| `linux-oneplus-denniz-7.3.3-r19.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `device-oneplus-denniz-0.5-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `oneplus-denniz-mobile-0.1-r5.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `firmware-oneplus-denniz-private-1-r1.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (reused from R15 work, matching digest/toolchain) |
+| `mesa-999926.3.3-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (reused from R15 work, matching digest/toolchain) |
+| `firmware-oneplus-denniz-tfa-private-1-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (unchanged optional private container; binary only in `build-host.example.invalid:~/nord2-work/denniz-pipeline-r16/private/tfa-build/tfa98xx.cnt`, never in git) |
+| `/usr/lib/firmware/tfa98xx.cnt` SHA-256 / SHA-512 | `LOCAL-ARTIFACT-DIGEST` / `LOCAL-ARTIFACT-DIGEST` (matches recipe pin) |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r16/upgrade-from-r15` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `upgrade/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback kernel `7.3.3-r18.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback `oneplus-denniz-mobile-0.1-r5.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `rollback/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Signing key | same as R8–R15: `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
+| R15 rollback preserved | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r15/upgrade-from-r14` untouched, `SHA256SUMS` `LOCAL-ARTIFACT-DIGEST`; R15 artifact `EXAMPLE-BUILD-ID` untouched; R16 bundle carries linux `7.3.3-r18` and mobile `0.1-r5` rollback packages |
+
+Checked on build-host.example.invalid/PC, 2026-12-29 (no phone contact):
+
+| Check | Result |
+| --- | --- |
+| `make check` / `make test` | `make check` PASS. `make test`: 186 run, OK (8 skipped; whole-tree touch comparison needs `DENNIZ_TOUCH_BASE`/`DENNIZ_TOUCH_NEW`) |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | PASS: artifact files match `SHA256SUMS`; boot image `verify-recovery-image.py` PASS; GPT root/boot UUIDs match cmdline; kernel release `7.3.3-oneplus-denniz`; initramfs `dm_mod`; nura rootfs with matching modules; matched Denniz pair; kernel DT display/touch rows 0-1679, 30 Hz, 3.0 V touch supply, no GPU table; `e2fsck` clean; packages `linux-oneplus-denniz 7.3.3-r19`, `device-oneplus-denniz 0.5-r0`, `oneplus-denniz-mobile 0.1-r5`, `mesa 999926.3.3-r0`, phosh/phoc/pipewire/wireplumber, 824 total; Panfrost/Mali-G77; FT3518 driver; first boot SSH/NetworkManager on, touch blocked, shell off, suspend masked, LVTS mode 3; rescue key/root locked/private Wi-Fi calibration |
+| Build provenance | Fresh pipeline root `~/nord2-work/denniz-pipeline-r16`; clean committed snapshot `REWRITTEN-COMMIT`; signing key `builder@local-example.rsa` copied from the R15 pipeline on build-host.example.invalid (private key never in git); `linux-oneplus-denniz 7.3.3-r19` built from snapshot (38m45s kernel build), `device-oneplus-denniz 0.5-r0` and `oneplus-denniz-mobile 0.1-r5` rebuilt; `firmware-oneplus-denniz-private` and `mesa` reused from R15 work with matching input/toolchain digest; optional tfa APK reused unchanged with same key/hash. A fresh-pipeline device build initially failed with `Permission denied` writing `work/packages/.../device-oneplus-denniz-0.5-r0.apk`: the copied R15 package file was mode 0644 owned by container root and the remote root directory is mode 0700, blocking the rootless container's `pmos` uid. Resolved by making `work/packages` recursively writable and allowing container traversal to the remote root during the build; final `make image` succeeded and no R15 files were changed |
+| Built kernel/DTB offline checks | `check/check_r16.py` 74/74 PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r16/check/check.log`): DTB i2c8 `status = "okay"`, `clock-div = <0x01>` (not vendor 5), `clock-frequency = <0x61a80>` (400 kHz), `clocks = <0xb6 0x04 0x3c 0x49>` where `0xb6` is `imp_iic_wrap_s` phandle (182) and `0x3c` is `infracfg_ao` phandle (60), `pinctrl-names = "default"`, `pinctrl-0 = <0x99>` = `denniz-i2c8-pins`, pinmux `<0x7a01 0x7b01>` (GPIO122 SCL8 / GPIO123 SDA8 func1), `bias-pull-up`; `tfa9874@34`/`@37` compatible `nxp,tfa9874`, prefixes `Speaker Right`/`Speaker Left`, reset GPIOs unchanged `0x6f`/`0x94`; touch `i2c0` `clock-div = 1`; display connector DSI 16 + FIFO register table + lkfb strings; 8 `thermal-idle` maps `0 75`/`75 100`; 18 thermal zones (`battery-thermal` 40000/3000, 17 LVTS `trip-charge` 55000/5000 mapped to `mp2650-charge`); `charger@5c` mps,mp2650 under `i2c11@1101A000`; charge policy symbols/strings and config preserved |
+| Audio/DT/module/UCM/container offline checks | `check/check_audio.py` 112/112 PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r16/check/audio-check.log`): sound node/UCM pinctrl names including `aud_gpio_i2s3_off/on`; `audio-codec` `mediatek,mic-type-0 = <1>` (ACC); i2c8 two TFA9874 nodes and both sound-name-prefixes; config `CONFIG_SND_SOC_MT6359=m`, `CONFIG_SND_SOC_MT6893_MT6359_DENNIZ=m`, `CONFIG_SND_SOC_TFA9865=m`, MT8192=m, forbidden codecs/cards off; linux/mobile/tfa APKs signed by phone-trusted key; modules `snd-soc-mt6359.ko`, `snd-soc-tfa9865.ko`, `mt6893-mt6359-denniz.ko`, `snd-soc-mt8192-afe.ko` with matching vermagic/aliases/strings (`I2S3 Speaker`, `Speakers Switch`, `Playback_1`, `Capture_1`, `Built-In Mic`, AIN0, MTKAIF calibration/protocol, no Receiver/Headphone/LINEOUT); UCM `HiFi.conf` and `Speaker.conf` keep MT6359 outputs `Open` and default HiFi unchanged; tfa container 0600 root:root SHA-256/SHA-512 match recipe pin |
+| QEMU: R15 base, firmware prestate, upgrade, R16 boot, rollback, R15 boot | PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r16/vm-upgrade-r15r16/upgrade-test.log`). Base R15 artifact `EXAMPLE-BUILD-ID` image; bundle `upgrade-from-r15` hash-verified (`SHA256SUMS` `40936f40…`, every file OK); R15 base had linux `7.3.3-r18`, mobile `0.1-r5`, device `0.5-r0`, no optional tfa package/container, UCM `Speaker.conf` present; bundle tfa APK install simulation/apply listed exactly `(1/1) Installing firmware-oneplus-denniz-tfa-private (1-r0)` to match the phone R15 prestate, container `600 root:root` sha `635300fb…`; dry-run upgrade listed exactly `(1/1) Upgrading linux-oneplus-denniz (7.3.3-r18 -> 7.3.3-r19)` (no mobile upgrade); after upgrade `7.3.3-r19` + mobile `0.1-r5` + firmware `1-r0`, modules `snd-soc-tfa9865.ko`/`snd-soc-mt6359.ko`/`mt6893-mt6359-denniz.ko`, UCM Speaker files and container preserved, `/etc/apk/world` unchanged, `/boot/boot.img` went `30b93f76…` → `992d868f…`; R16 boots again with same boot image; rollback restores linux `7.3.3-r18` + mobile `0.1-r5`, keeps firmware/container/UCM Speaker, boot image back to `30b93f76…`, world unchanged; R15 boots again with the rollback set still present. QEMU uses a plain Linux 7.3.3 kernel with no modules and proves package upgrade/rollback only; it does not prove TFA9874 I2C replies, audio, touch, display, charging or any phone hardware |
+
+### 18a. Reproduce the offline build, checks and bundle
+
+Local checkout commands (fresh R16 remote root set in gitignored `pipeline.conf`; no phone target):
+
+```sh
+make check
+make test
+# fresh remote root: ~/nord2-work/denniz-pipeline-r16, variant=mobile, rootless=1
+make bootstrap
+make doctor
+make plan
+make image
+make verify BUILD=EXAMPLE-BUILD-ID
+```
+
+On build-host.example.invalid, inspect the built artifacts and the offline DTB/audio/module/UCM/container checks:
+
+```sh
+R16=$HOME/nord/denniz-pipeline-r16; A=$R16/artifacts/EXAMPLE-BUILD-ID
+python3 $R16/check/check_r16.py "$A/boot.img" "$A/kernel.config" "$R16/check" | tee $R16/check/check.log
+python3 $R16/check/check_audio.py "$R16/check" "$A/kernel.config" \
+  "$R16/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r19.apk" \
+  "$R16/work/packages/edge/aarch64/oneplus-denniz-mobile-0.1-r5.apk" \
+  "$R16/work/packages/edge/aarch64/firmware-oneplus-denniz-tfa-private-1-r0.apk" \
+  | tee $R16/check/audio-check.log
+python3 $R16/qemu-upgrade-test-r16.py        # writes vm-upgrade-r15r16/upgrade-test.log
+```
+
+The `upgrade-from-r15` bundle is signed with the phone-trusted key: `apk --keys-dir work/config_apk_keys index -o APKINDEX.tar.gz *.apk` in each of `upgrade/aarch64` and `rollback/aarch64`, then `python3 sign-index.py APKINDEX.tar.gz work/config_abuild/builder@local-example.rsa builder@local-example.rsa.pub`; `SHA256SUMS` lists every file with `./` paths. The private container `tfa98xx.cnt` is staged only in `private/tfa-build` on build-host.example.invalid and in the private APK; it is not tracked or committed. R15's `upgrade-from-r14` and artifact `EXAMPLE-BUILD-ID` remain unchanged.
+
+### 18b. Supervised phone read-only first checks (requires separate owner OK; phone untouched here)
+
+Preconditions: owner present, phone out of its case on a non-flammable surface, cool start below 40 °C SoC / 35 °C battery; current phone R15 (`7.3.3-r18`, mobile `0.1-r5`, `firmware-oneplus-denniz-tfa-private-1-r0`, recovery R15 phone image `78f28d28…` from 15c); keep `/root/nord2-example-17`, `/root/nord2-example-14`, `r14-boot.img` `801ae24f…` and the saved R15 phone recovery image. Stop limits as 15c/15d: **60 °C SoC, 42 °C battery**, +10 °C from start, >5 °C/s, unreadable/frozen sensor 10 s, SSH loss 15 s, any kernel warning/oops, any I2C/PMIC/codec/ASoC/tfa error, log flood, reset, swelling/smell/hiss, display flicker or touch loss. Never run these on the phone without separate owner approval; **identify i2c adapters by device-tree path, not by Linux bus number** (R15 showed i2c8 became `i2c-5` while i2c11 became `i2c-7`):
+
+```sh
+# on the phone, as root (sudo -s)
+for a in /sys/class/i2c-adapter/i2c-*; do
+  printf '%s ' "$(basename "$a")"; readlink -f "$a/device/of_node"
+done
+I2C8=$(for a in /sys/class/i2c-adapter/i2c-*; do
+  [ "$(readlink -f "$a/device/of_node")" = /sys/firmware/devicetree/base/i2c8@11D04000 ] && basename "$a"; done)
+I2C11=$(for a in /sys/class/i2c-adapter/i2c-*; do
+  [ "$(readlink -f "$a/device/of_node")" = /sys/firmware/devicetree/base/i2c11@1101A000 ] && basename "$a"; done)
+I2C8_BUS=${I2C8#i2c-}; I2C11_BUS=${I2C11#i2c-}
+echo "i2c8=$I2C8_BUS i2c11=$I2C11_BUS"
+
+test -n "$I2C8_BUS" && test -n "$I2C11_BUS" && echo ADAPTERS-OK
+uname -r; uname -v
+apk info -v 2>/dev/null | grep -E 'linux-oneplus-denniz|oneplus-denniz-mobile|firmware-oneplus-denniz-tfa-private|device-oneplus-denniz'
+ls -l /usr/lib/firmware/tfa98xx.cnt; stat -c '%a %U:%G' /usr/lib/firmware/tfa98xx.cnt; sha256sum /usr/lib/firmware/tfa98xx.cnt
+sudo dmesg | grep -iE 'denniz-lkfb|card0-DSI-1|tfa|i2c-?8|asoc|snd|mt6359|mt6893'
+cat /proc/asound/cards; cat /proc/asound/pcm; aplay -l; arecord -l
+lsmod | grep -E 'snd|mt6359|mt6893|tfa'
+ls -l /usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/ /usr/share/alsa/ucm2/OnePlus/Denniz/
+ls /sys/firmware/devicetree/base/i2c8@11D04000/; cat /sys/firmware/devicetree/base/i2c8@11D04000/status; echo
+# read-only mixer and DT state only; no writes/UCM set/playback/capture
+amixer -c 0 contents 2>&1
+# read-only i2c checks on the adapters identified by DT path
+sudo i2ctransfer -f -y "$I2C8_BUS" w1@0x34 0x03 r2
+sudo i2ctransfer -f -y "$I2C8_BUS" w1@0x37 0x03 r2
+sudo i2ctransfer -f -y "$I2C8_BUS" w1@0x50 0x00 r2
+sudo i2ctransfer -f -y "$I2C11_BUS" w1@0x5c 0x08 r1
+```
+
+- **Expected boot/system:** kernel `7.3.3-oneplus-denniz` (new build time), packages `linux-oneplus-denniz 7.3.3-r19`, mobile `oneplus-denniz-mobile 0.1-r5`, device `0.5-r0`, optional firmware `1-r0`; container `600 root:root` SHA-256 `635300fb…`; `denniz-lkfb: right half FIFO levels copied from the left half`, `card0-DSI-1`; Phosh active/enabled with renderer `gpu`, touch on with 7 controllers armed; temps below 60 °C SoC / 42 °C battery. Record the phone-built `/boot/boot.img` hash and compare it to a PC copy; the artifact `boot.img` `7ba785f7…` is host/QEMU-only and is **not** expected on the phone. Unpacking the phone `/boot/boot.img` should give kernel `7a81ab44…`.
+- **Expected i2c8/TFA9874 (phone result unproven):** `ADAPTERS-OK`; i2c8 DT path resolves to one adapter (`i2c-<number>` may shift; never assume `i2c-5`); i2c8 `status = "okay"` with `tfa9874@34`/`@37`; both `tfa9865` addresses bind and the container loads (or a clean no-container warning if the private APK is not installed), no I2C/ASoC/tfa error in dmesg; `i2ctransfer` reads on 0x34 and 0x37 return low byte `0x74` (TFA9874 revision), not `Operation timed out`; camera EEPROM `0x50` sanity returns a reply, not a timeout; the card `mt6893_mt6359_denniz` appears as card 0 with `Playback_1` hw:0,0 and `Capture_1` hw:0,1; read-only `amixer -c 0 contents` shows `Speakers Switch` off, `I2S3_CH1 DL1_CH1`/`I2S3_CH2 DL1_CH2` off, `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, `PGA_L_Mux None`, `ADC_L_Mux Idle`. Listen for complete silence: any pop/click/tone/buzz/rattle/hiss is a stop.
+- **Expected charging/thermal (read-only):** charger adapter by DT path `i2c11@1101A000` returns `0x08=0x16`; `charge_behaviour` `[auto] inhibit-charge`; 18 zones (`battery-thermal` 40000/3000, 17 LVTS 55000/5000 mapped to charger); 8 `idle-cpu*` and `mp2650-charge` max 1 cur 0; no mp2650/battery-thermal error. Do not reuse an old Linux bus number; i2c numbers shift when DT nodes change.
+- **Stop and rollback:** on any wrong hash, adapter missing, timeout/error, missing card/control, unexpected sound, display flicker or touch loss, stop read-only checks and do not write. With separate owner approval roll back packages with the signed bundle: `denniz-ui stop; cp /etc/apk/world /root/nord2-example-60; echo y | apk add --repositories-file /dev/null -X /root/nord2-example-39/rollback linux-oneplus-denniz=7.3.3-r18 oneplus-denniz-mobile=0.1-r5; cp /root/nord2-example-60 /etc/apk/world; sync` and verify `/boot/boot.img` returns to the saved R15 phone image and container/UCM Speaker remain. Never flash `userdata` or a plain `reboot` on a failure; keep `/root/nord2-example-17` and `/root/nord2-example-14` intact. No mixer writes, UCM set, module load, playback or capture in this read-only first pass.
+
 ## Known gaps
 
 - **The login name is not in the repo.**
