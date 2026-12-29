@@ -2268,7 +2268,7 @@ Then, with separate owner approval, `fastboot flash recovery r16-boot.img` and `
 
 ## 21. R18: I2S3 MCLK for the speaker BE, board micbias for AIN0, built, verified and QEMU-tested (2026-12-29; phone plan in 21b)
 
-R18 is `linux-oneplus-denniz-7.3.3-r23` (commit recorded in 21a), `oneplus-denniz-mobile-0.1-r6`, `device-oneplus-denniz-0.5-r0` and the unchanged optional `firmware-oneplus-denniz-tfa-private-1-r0`. It adds two patches after `denniz-audio-speaker.patch`: `denniz-audio-i2s3-clk.patch` (the `I2S3 Speaker` BE `hw_params` calls `snd_soc_dai_set_sysclk(cpu_dai, 0, rate * 128, SND_SOC_CLOCK_OUT)`, clears the MT6893 audsys `aud_afe`/`I2S3_B` power-down bits on playback open, sets `I2S3_HD_Mux` `Low_Jitter`, and logs the MTKAIF calibration phases) and `denniz-audio-micbias.patch` (parses `mediatek,micbias0-mv`/`micbias2-mv` and sets both to the board stock 2500 mV; default stays 1.9 V). A fresh pipeline root `build-host.example.invalid:~/nord2-work/denniz-pipeline-r18` is provisioned; R17 and all older directories/artifacts are untouched. **Phone not touched in this worker:** no contact, install, flash, reboot, playback, recording or push. The detailed evidence and ranked AIN0 hypotheses are in `docs/AUDIO-BRINGUP.md` (R18 section).
+R18 is `linux-oneplus-denniz-7.3.3-r23` (commit `REWRITTEN-COMMIT`, build `EXAMPLE-BUILD-ID`), `oneplus-denniz-mobile-0.1-r6`, `device-oneplus-denniz-0.5-r0` and the unchanged optional `firmware-oneplus-denniz-tfa-private-1-r0`. It adds two patches after `denniz-audio-speaker.patch`: `denniz-audio-i2s3-clk.patch` (the `I2S3 Speaker` BE `hw_params` calls `snd_soc_dai_set_sysclk(cpu_dai, 0, rate * 128, SND_SOC_CLOCK_OUT)`, clears the MT6893 audsys `aud_afe`/`I2S3_B` power-down bits on playback open, sets `I2S3_HD_Mux` `Low_Jitter`, and logs the MTKAIF calibration phases) and `denniz-audio-micbias.patch` (parses `mediatek,micbias0-mv`/`micbias2-mv` and sets both to the board stock 2500 mV; default stays 1.9 V). A fresh pipeline root `build-host.example.invalid:~/nord2-work/denniz-pipeline-r18` is provisioned; R17 and all older directories/artifacts are untouched. **Phone not touched in this worker:** no contact, install, flash, reboot, playback, recording or push. The detailed evidence and ranked AIN0 hypotheses are in `docs/AUDIO-BRINGUP.md` (R18 section).
 
 ### 21a. Offline build, checks, bundle and QEMU (PC and build-host.example.invalid, no phone contact)
 
@@ -2295,16 +2295,41 @@ python3 $R18/check/post.sh <R18 build id>
 python3 $R18/qemu-upgrade-test-r18.py <upgrade bundle SHA256SUMS SHA-256>
 ```
 
-Built artifacts and check results (hashes, `make check`/`make test`/`make verify`, kernel/DTB/audio checks, comparison with R17 `7.3.3-r22`, signed upgrade bundle from R17 with rollback to R17 `7.3.3-r22` and R16 `7.3.3-r19`, QEMU upgrade/boot/rollback/boot) are recorded here after the build:
+Built from committed HEAD `REWRITTEN-COMMIT` with a clean snapshot (`dirty: false`); the fresh R18 pipeline root generated a new abuild key, so the five built packages (linux, mobile, device, mesa, private firmware) were re-signed with the existing phone-trusted `builder@local-example.rsa` after verifying the unsigned payloads were byte-identical, and the local APKINDEX was re-signed with that key before the final image build. Result:
 
-- Build ID / commit / host artifact directory: **to be recorded after build**
-- `linux-oneplus-denniz-7.3.3-r23.apk` SHA-256: **to be recorded**
-- Denniz DTB SHA-256 and kernel `Image` SHA-256: **to be recorded**
-- `upgrade-from-r17` bundle `SHA256SUMS` SHA-256 and rollback kernel hashes: **to be recorded**
-- `make check` / `make test` / `make verify` results: **to be recorded**
-- QEMU result: **to be recorded**
+| R18 host artifact | Value |
+| --- | --- |
+| Build ID / commit | `EXAMPLE-BUILD-ID` / `REWRITTEN-COMMIT`, clean, `make image` |
+| Host artifact directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r18/artifacts/EXAMPLE-BUILD-ID` |
+| `linux-oneplus-denniz-7.3.3-r23.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (signed by phone-trusted key) |
+| `oneplus-denniz-mobile-0.1-r6.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (payload identical to R17 except `.PKGINFO`/signature) |
+| `device-oneplus-denniz-0.5-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `mesa-999926.3.3-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (host/QEMU-only; phone image generated at install) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (identical to R17) |
+| Kernel `Image` SHA-256 (unpacked from `boot.img`) | `LOCAL-ARTIFACT-DIGEST`; release `7.3.3-oneplus-denniz` |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` (263146 bytes; only two `micbias*-mv` properties added vs R17) |
+| Upgrade bundle | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r18/upgrade-from-r17` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `upgrade/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (linux `7.3.3-r23`) |
+| `rollback/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (linux `7.3.3-r22`) |
+| Rollback kernel `7.3.3-r22.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (R17 package, phone-trusted key) |
+| Signing key | `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
 
-Expected unchanged: `kernel.config` identical to R17; `oneplus-denniz-mobile-0.1-r6.apk`, `device-oneplus-denniz-0.5-r0.apk` and the optional firmware package unchanged; only the Denniz DTB (two micbias properties) and `linux` kernel/module contents (card driver + mt6359 codec) change in the kernel package.
+Checked on PC/build-host.example.invalid, 2026-12-29 (no phone contact):
+
+| Check | Result |
+| --- | --- |
+| `make check` / `make test` | `make check` PASS. `make test`: 210 run, OK (8 skipped; whole-tree touch comparison needs `DENNIZ_TOUCH_BASE`/`DENNIZ_TOUCH_NEW`); targeted `tests.test_audio` 58 OK |
+| Kernel objects/DTB | Fresh `r18-work` tree (all 20 patches applied): `mt6893-mt6359-denniz.o`, `mt6359.o`, `i2c-mt65xx.o` compile with `W=1` no warning/error; DTB builds with 59 pre-existing warnings and matches artifact DTB `717656c3…` |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | PASS: artifact files match `SHA256SUMS`; boot image `verify-recovery-image.py` PASS; GPT root/boot UUIDs match cmdline; kernel release `7.3.3-oneplus-denniz`; initramfs `dm_mod`; nura rootfs with matching modules; matched Denniz pair; DT display/touch rows 0-1679, 30 Hz, 3.0 V touch supply, no GPU table; `e2fsck` clean; packages linux `7.3.3-r23`, device `0.5-r0`, mobile `0.1-r6`, mesa `999926.3.3-r0`, phosh/phoc/pipewire/wireplumber, 824 total; Panfrost/Mali-G77; FT3518 driver; first boot SSH/NetworkManager on, touch blocked, shell off, suspend masked, LVTS mode 3; rescue key/root locked/private Wi-Fi calibration |
+| `check/check_r18.py` | 83/83 PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r18/check/check.log`): R17 checks plus audio-codec `micbias0-mv`/`micbias2-mv` = `0x9c4` (2500), `mic-type-0` = 1 (ACC), sound keeps `aud_gpio_i2s3_off/on`; Image `0a84bb09…`, DTB `717656c3…` |
+| `check/r18_audio.py` | 125/125 PASS (`audio-check.log`): R17 checks plus card module symbols `snd_soc_dai_set_sysclk`/`mt6893_speaker_hw_params`/`mt6893_speaker_hw_free`, `mtkaif phases`, `I2S3_HD_Mux`, no `mt8192_mck_enable` call; codec module `mediatek,micbias0/2-mv` and `mt6359_micbias_vref`; both APKs signed by phone-trusted key; UCM/container/WirePlumber unchanged |
+| Comparison with R17 `7.3.3-r22` | `compare-r17.log`: same 4213 files and 1596 modules; changed only `.PKGINFO`, signature, `boot/dtbs/mediatek/mt6893-oneplus-denniz.dtb`, `boot/vmlinuz`, `snd-soc-mt6359.ko`, `mt6893-mt6359-denniz.ko` and the other codec cards that include `mt6359.h` (`mt8188-mt6359.ko`, `mt8192-mt6359-rt1015-rt5682.ko`, `mt8195-mt6359.ko`); `kernel.config` identical; DTB diff only the two micbias properties; `compare-mobile.log` only `.PKGINFO`/signature |
+| QEMU: R17 base, upgrade, R18 boot, rollback, R17 boot | PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r18/vm-upgrade-r18/upgrade-test.log`, sha256 `b706e864…`). Base = R17 artifact `EXAMPLE-BUILD-ID` (`7.3.3-r22`, mobile `0.1-r6`, `/boot/boot.img` `e1036a66…`), prestate installs TFA firmware `1-r0` container `600 root:root` `635300fb…`; bundle hash `1e24f069…` verifies; dry run lists exactly `(1/1) Upgrading linux-oneplus-denniz (7.3.3-r22 -> 7.3.3-r23)`; after upgrade linux `7.3.3-r23`, mobile `0.1-r6`, device `0.5-r0`, firmware `1-r0`, `/etc/apk/world` unchanged, `/boot/boot.img` `3c3f13df…`; R18 boots again with same image; rollback restores linux `7.3.3-r22` and `/boot/boot.img` `e1036a66…`, UCM/container/WirePlumber preserved; R17 boots again. QEMU uses a plain Linux 7.3.3 kernel with no modules and proves package upgrade/rollback/boot only |
+
+Unchanged vs R17: `kernel.config`, `device-oneplus-denniz-0.5-r0` payload, `oneplus-denniz-mobile-0.1-r6` payload, optional firmware `1-r0`. Changed: `linux-oneplus-denniz` `7.3.3-r22 -> r23` only.
 
 ### 21b. Supervised phone install and test plan (OWNER OK required; phone untouched here)
 
