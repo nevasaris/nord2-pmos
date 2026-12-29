@@ -1293,6 +1293,200 @@ Audio next blocker: no user PCM, DAPM route, jack or ALSA UCM and no TFA9874 amp
 
 **Proven on the phone on 2026-12-29:** package upgrade from R12, phone-built boot image hash, recovery-only flash and boot, card enumeration, bus-modalias autoload of both codec and card modules, DT nodes and driver binding. **Still unproven:** no user PCM, DAPM route, UCM, speaker/earphone/microphone/headset output, TFA9874 amplifier driver or `tfa98xx.cnt` container; audible silence was not checked remotely and no codec register state was inspected. QEMU uses a plain Linux 7.3.3 kernel without modules and proves only the package upgrade/rollback path, not the phone boot image, DT, card, audio hardware, display, GPU, touch, cooling, charging or thermal policy. `make verify` is not hardware testing.
 
+## 14. R14: safe user PCM, AIN0 mic route and UCM built and QEMU-tested (2026-12-29)
+
+R14 is kernel `linux-oneplus-denniz-7.3.3-r15` plus `oneplus-denniz-mobile-0.1-r4`. It adds `denniz-audio-pcm.patch`: two DPCM front ends `Playback_1` (AFE `DL1`) and `Capture_1` (AFE `UL1`) on the same card, the six SoC-to-MT6359 audio interface pinctrl states on the `sound` node, one capture-only DAPM route `AIN0` -> `PGA_L`/`ADC_L` (`Built-In Mic`), and deliberately **no** machine route to Receiver, Headphone, LINEOUT, I2S3 or any speaker amplifier (the TFA9874 amplifiers are never touched). `Playback_1` is a mute-only PCM: DL1 reaches the MT6359 digital AIF1 only when UCM enables the AFE matrix, and HP/RCV/LOL muxes stay `Open`; no analogue output is routed. The mobile package installs the ALSA UCM files and depends on `alsa-ucm-conf`. All outputs and amplifiers remain off and the phone should be silent.
+
+| R14 host artifact | Value |
+| --- | --- |
+| Build ID | `EXAMPLE-BUILD-ID`, commit `REWRITTEN-COMMIT`, clean, `make image` |
+| Image pair directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r14/artifacts/EXAMPLE-BUILD-ID` |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (**not for this phone**; use 14b) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| Upgrade directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r14/upgrade-from-r13` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `linux-oneplus-denniz-7.3.3-r15.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `oneplus-denniz-mobile-0.1-r4.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `upgrade/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback kernel `7.3.3-r14.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Rollback `oneplus-denniz-mobile-0.1-r3.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `rollback/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| Signing key | same as R8–R13: `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
+| Kernel `Image` inside, unpacked, SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (same config as R13) |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| **Way back:** what `recovery` holds before 14c | the R13 phone image `LOCAL-ARTIFACT-DIGEST` (`r13-boot.img` in the section 13 session) |
+
+Checked on build-host.example.invalid/PC, 2026-12-29 (no phone contact):
+
+| Check | Result |
+| --- | --- |
+| `make check` / `make test` | `make check` pass. `make test`: 162 run, 154 pass, 8 skipped (whole-tree touch comparison needs `DENNIZ_TOUCH_BASE`/`DENNIZ_TOUCH_NEW`) |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | Pass; artifact files match `SHA256SUMS`; boot image `verify-recovery-image.py` pass; root GPT UUIDs match cmdline; kernel release `7.3.3-oneplus-denniz`; initramfs `dm_mod`; rootfs nura modules; storage config; matched Denniz pair; kernel DT display/touch rows 0-1679, 30 Hz, 3.0 V supply, no GPU table; `e2fsck` clean; packages `linux-oneplus-denniz 7.3.3-r15`, `device-oneplus-denniz 0.5-r0`, `oneplus-denniz-mobile 0.1-r4`, `mesa 999926.3.3-r0`, phosh/phoc/pipewire/wireplumber, 824 total; Panfrost/Mali-G77 in libgallium; FT3518 driver; first boot SSH/NetworkManager on, touch blocked, shell off, suspend masked, LVTS mode 3; rescue key/root locked/private Wi-Fi calibration |
+| Build provenance | Clean committed snapshot `041a60cd…`; firmware and mesa APKs reused from R13 work with matching input digest and toolchain, same phone-trusted key; linux `7.3.3-r15`, device and mobile `0.1-r4` built from that snapshot in the first attempt `EXAMPLE-BUILD-ID` (cold kernel build 40 min; it then failed at export for a missing `private/login-hash`), and the successful `EXAMPLE-BUILD-ID` run reused those same packages for install, export and verify (manifest lists each APK SHA-256) |
+| Built kernel and DT | `check/check.py` 63/63 pass (`~/nord2-work/denniz-pipeline-r14/check/check.log`): touch `clock-div = 1`; R9 display connector/FIFO strings; 8 `thermal-idle` maps `0 75` and `75 100`; 18 zones with `battery-thermal` 40000/3000 and 17 LVTS `trip-charge` 55000/5000 mapped to `mp2650-charge`; `charger@5c` = `mps,mp2650` under `i2c11`; charge policy symbols/messages |
+| Audio checks | `check/check_audio.py` 77/77 pass (`~/nord2-work/denniz-pipeline-r14/check/audio-check.log`): root `sound` node has compatible `mediatek,mt6893-mt6359-denniz`, model `mt6893_mt6359_denniz`, `mediatek,platform` phandle `0x282` = `audio-controller`, and the six pinctrl states `aud_clk_mosi_off/on`, `aud_dat_mosi_off/on`, `aud_dat_miso_off/on` (phandles `0xc7`–`0xcc`); no `sound-dai`/tfa/i2s; no root `accdet`, `speaker_amp`, `cs35l41`, `et7480`, `camera_main_two@37`, TFA or chopin card; `audio-codec` under `mt6359-pmic`; i2c8 disabled; `CONFIG_SND_SOC_MT6359=m`, `CONFIG_SND_SOC_MT6893_MT6359_DENNIZ=m`, chopin/CS35L41/TFA/ACCDET off; linux APK signed by the phone-trusted key, carries `snd-soc-mt6359.ko` (`platform:mt6359-sound`) and `mt8192/mt6893-mt6359-denniz.ko` with compatible, `mt6359-snd-codec-aif1`, `ADDA`, driver/card names, `Playback_1`, `Capture_1`, `DL1`, `UL1`, `Built-In Mic`, `AIN0`, `Primary Codec`, and no `Receiver`/`Headphone`/`LINEOUT`/`I2S3`/`tfa98` strings; mobile APK signed by the phone-trusted key, depends on `alsa-ucm-conf`, installs `/usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/mt6893_mt6359_denniz.conf` and `/usr/share/alsa/ucm2/OnePlus/Denniz/HiFi.conf`; `HiFi.conf` keeps `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, `Mute Playback` on `hw:${CardId},0` enabling `ADDA_DL_CH1 DL1_CH1`/`ADDA_DL_CH2 DL1_CH2`, `Mic` on `hw:${CardId},1` enabling `UL1_CH1 ADDA_UL_CH1`, `ADDA_UL_Mux MTKAIF`, `MISO0_MUX UL1_CH1`, `AIF Out Mux Normal Path`, `UL_SRC_MUX AMIC`, `PGA_L_Mux AIN0`, `ADC_L_Mux Left Preamplifier`, and no `Speaker`/`Earpiece`/`Headphone`/`Audio Playback`/`Voice Playback` sequence |
+| QEMU: R13, upgrade, R14 boot, rollback, R13 boot | Pass (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r14/vm-upgrade-r13r14/upgrade-test.log`). Base R13 image; bundle `upgrade-from-r13`; dry run lists exactly two packages `(1/2) Upgrading linux-oneplus-denniz (7.3.3-r14 -> 7.3.3-r15)` and `(2/2) Upgrading oneplus-denniz-mobile (0.1-r3 -> 0.1-r4)`; R14 installed `7.3.3-r15` + `0.1-r4` with both audio modules and both UCM files (`PGA_L_Mux AIN0` present); `/boot/boot.img` went `8fbb05ac…` → `e2af8a97…`; R14 boots again with the same boot image and touch driver `db23180b…`; rollback restores `7.3.3-r14` + `0.1-r3`, boot image back to `8fbb05ac…`, UCM files removed; R13 boots again and `/etc/apk/world` is unchanged. QEMU uses a plain Linux 7.3.3 kernel with no modules and proves package upgrade/rollback only |
+
+### 14a. Install the packages
+
+**OWNER OK.** Phone part `[unverified]`. **Stop limits: 60 °C SoC, 42 °C battery**, +10 °C from start, >5 °C/s, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel warning, any I2C/PMIC/codec/ASoC error, log flood, unexpected reset, swelling/smell/hissing. Phone cool, out of its case, attended, on a non-flammable surface. Pre-state on the phone: R13 `7.3.3-r14`, mobile `0.1-r3`, `/boot/boot.img` `8a91c717…`, renderer `gpu`, touch on.
+
+```sh
+# on the PC
+export PHONE='<login>@172.16.42.1'
+S=$(mktemp -d "$HOME/denniz-r14-session.example"); cd "$S"
+rsync -a build-host.example.invalid:nord2-work/denniz-pipeline-r14/upgrade-from-r13/ r14/
+sha256sum r14/SHA256SUMS; (cd r14 && sha256sum -c SHA256SUMS)
+cp ~/nord2-work/denniz-r13-session.*/r13-boot.img . && sha256sum r13-boot.img
+chmod -R u+w r14
+tar -C r14 -cf - . | ssh "$PHONE" 'mkdir /tmp/nord2-example-14 && tar -C /tmp/nord2-example-14 -xf -'
+# on the phone, as root (sudo -s)
+test ! -e /root/nord2-example-14 && cp -r /tmp/nord2-example-14 /root/nord2-example-14
+cd /root/nord2-example-14 && sha256sum -c SHA256SUMS
+cmp builder@local-example.rsa.pub /etc/apk/keys/builder@local-example.rsa.pub && echo KEY OK
+sha256sum /boot/boot.img
+denniz-ui stop
+U="apk upgrade --repositories-file /dev/null -X /root/nord2-example-14/upgrade linux-oneplus-denniz oneplus-denniz-mobile"
+$U -s | tail -5
+$U
+sync
+apk info -v 2>/dev/null | grep denniz
+sha256sum "$(modinfo -n edt_ft5x06)"
+install -m 644 /boot/boot.img /tmp/nord2-example-15.img
+```
+
+- **Expected:** `SHA256SUMS` `5218ff2f…`, every file `OK`, `KEY OK`, `/boot/boot.img` `8a91c717…` before upgrade, simulation lists exactly `(1/2) Upgrading linux-oneplus-denniz (7.3.3-r14 -> 7.3.3-r15)` and `(2/2) Upgrading oneplus-denniz-mobile (0.1-r3 -> 0.1-r4)`. Afterwards `7.3.3-r15` and `0.1-r4`, touch driver `db23180b…`. Renderer stays `gpu`. Stop on a hash mismatch, missing `KEY OK`, other package count or any apk error; rollback 14e.
+
+### 14b. Check the boot image on the PC
+
+No restart between 14a and 14c.
+
+```sh
+# on the PC, in $S
+scp "$PHONE:/tmp/nord2-example-15.img" r14-boot.img
+ssh "$PHONE" sha256sum /tmp/nord2-example-15.img; sha256sum r14-boot.img
+python3 verify-recovery-image.py r14-boot.img
+ids() { unpack_bootimg --boot_img "$1" --out "$(mktemp -d)" | grep -o 'pmos_[a-z]*_uuid=[^ ]*' | sort -u; }
+ids r14-boot.img > new.ids; ids r13-boot.img > old.ids
+test -s new.ids && cmp new.ids old.ids && echo SAME
+unpack_bootimg --boot_img r14-boot.img --out unpacked >/dev/null
+gzip -dc unpacked/kernel | sha256sum
+```
+
+- **Expected:** equal phone/PC hashes, `PASS`, `SAME`, kernel `f720a0ca…` from the table; write down the new `r14-boot.img` hash. Stop if any of the four is missing; do 14e.
+
+### 14c. Flash `recovery`, then read-only boot, system and audio enumeration
+
+**OWNER OK, separately.** Enter fastboot and check the device with the first four commands of step 3, then:
+
+```sh
+fastboot getvar partition-size:recovery     # 8000000, with or without 0x
+fastboot flash recovery r14-boot.img
+fastboot reboot recovery
+```
+
+After SSH is back, wait a minute, then run **read-only** checks (no writes, no module loads, no mixer writes, no playback, no capture, no UCM set):
+
+```sh
+# on the phone
+uname -r; uname -v
+apk info -v 2>/dev/null | grep denniz
+sudo dmesg | grep denniz-lkfb
+ls /sys/class/drm
+denniz-ui status
+systemctl is-enabled denniz-ui denniz-touch
+sudo journalctl -b -u denniz-ui --no-pager | grep -E 'renderer gpu|phoc' | tail -5
+cat /proc/interrupts | grep panfrost-job
+sudo dmesg | grep -iE 'ft3518 id|edt_ft5x06' | tail
+for z in /sys/class/thermal/thermal_zone*; do
+    printf '%s %s temp=' "$z" "$(cat "$z/type")"; cat "$z/temp"
+done
+for c in /sys/class/thermal/cooling_device*; do
+    printf '%s type=' "$c"; cat "$c/type"
+    printf 'max='; cat "$c/max_state"; printf 'cur='; cat "$c/cur_state"
+done
+P=/sys/class/power_supply/mp2650-charger
+G=/sys/class/power_supply/bq28z610-0
+cat "$P/charge_behaviour" "$G/status" "$G/current_now" "$G/voltage_now" "$G/temp"
+sudo i2ctransfer -f -y 6 w1@0x5c 0x08 r1
+dmesg | grep -iE 'mp2650|battery-thermal'
+
+# read-only R14 audio enumeration only: no mixer writes, no UCM set, no module loads, no playback/capture/output routing
+cat /proc/asound/cards
+cat /proc/asound/pcm
+aplay -l
+arecord -l
+lsmod | grep -E 'snd|mt6359|mt6893'
+ls -l /usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/ /usr/share/alsa/ucm2/OnePlus/Denniz/
+cat /sys/bus/platform/devices/mt6359-sound/modalias 2>&1
+ls -l /sys/bus/platform/devices/mt6893_mt6359_denniz 2>&1; ls -l /sys/bus/platform/drivers/mt6893_mt6359_denniz /sys/bus/platform/drivers/mt6359-sound 2>&1
+ls /sys/firmware/devicetree/base/sound; cat /sys/firmware/devicetree/base/sound/compatible 2>&1; echo
+cat /sys/firmware/devicetree/base/sound/model 2>&1; echo
+cat /sys/firmware/devicetree/base/sound/pinctrl-names 2>&1; echo
+ls /sys/firmware/devicetree/base/i2c8@11D04000/status 2>&1; echo
+sudo dmesg | grep -iE 'snd|sound|audio|mt6359|mt6893|afe|asoc'
+# read-only mixer content only; do NOT run amixer sset/set/cset during this pass
+amixer -c 0 contents 2>&1
+```
+
+- **Expected boot/system:** kernel `7.3.3-oneplus-denniz` with the new build time; packages `7.3.3-r15` and `0.1-r4`; `denniz-lkfb: right half FIFO levels copied from the left half`; `card0-DSI-1`; touch on, 7 controllers armed (`denniz-ui status`); shell active, at boot enabled, renderer `gpu`; journal shows `renderer gpu on /dev/dri/card0` and `WLR_RENDERER=gles2`; `panfrost-job` counter rises. Temps stay below **60 °C SoC / 42 °C battery**.
+- **Expected charge/thermal:** 18 zones (`battery-thermal` trip `40000` / hyst `3000`, 17 LVTS with `55000`/`5000` trip-charge mapped to `mp2650-charge`); 8 `idle-cpu*` cooling devices and `mp2650-charge` max 1 cur 0; `charge_behaviour` `[auto] inhibit-charge`; `0x08` reads `0x16`; no mp2650 or battery-thermal error.
+- **Expected audio (R14 read-only enumeration; phone result unproven):** `/proc/asound/cards` still lists `mt6893_mt6359_denniz` (ALSA id `mt6893_mt6359_d`); `/proc/asound/pcm` and `aplay -l` now show the user playback PCM `Playback_1` as card 0 device 0, and `arecord -l` shows `Capture_1` as card 0 device 1; `lsmod` shows `snd_soc_mt6359`, `mt6893_mt6359_denniz` and `snd_soc_mt8192_afe` autoloaded through bus modalias; UCM files `mt6893_mt6359_denniz.conf` and `OnePlus/Denniz/HiFi.conf` are installed; DT `sound` has the compatible/model, `mediatek,platform` and six `pinctrl-names`; `audio-codec` exists; i2c8 is `disabled`; dmesg has no I2C/PMIC/codec/ASoC error and no amplifier message; read-only `amixer -c 0 contents` shows the new controls (`ADDA_DL_CH1 DL1_CH1`, `UL1_CH1 ADDA_UL_CH1`, `PGA_L_Mux` AIN0 choice, `ADC_L_Mux`, etc.) with all output switches off and `HP Mux`/`RCV Mux`/`LOL Mux` `Open`. If `Playback_1`/`Capture_1` or the UCM files are absent, or the modules did not autoload, record `dmesg`, `aplay -l`, `arecord -l` and `/proc/asound/pcm` and stop; do not force-load anything, do not write mixer controls and do not change routing in this pass. **Listen for silence/nothing:** no pop, click, tone, buzz or rattle; any sound is unexpected — stop and roll back.
+- **Stop when:** a fastboot error, wrong/lost boot, no SSH after 3 minutes, a kernel warning/oops, any I2C/sound/MT6359/ASoC error in dmesg, any unexpected sound, temperature over the limits, missing touch, Phosh not active/enabled, renderer not `gpu`, missing cooling/policy nodes or wrong `0x08`. Then 14e.
+
+### 14d. Tiny playback silence and short mic capture, only with separate owner approval
+
+**OWNER OK REQUIRED SEPARATELY, after 14c is reviewed.** Phone part `[unverified]`. This step writes mixer controls through the UCM and starts the two PCMs; it must not be run in the same pass as 14c. Speakers stay unrouted and silent: never run `alsaucm` `Speaker`/`Earpiece`, never select `Audio Playback` or `Voice Playback`, never play a tone or any non-silent file, and never route the mic capture to an output. Same stop limits **60 °C SoC / 42 °C battery** and stop on any sound, error, warning or log flood.
+
+1. Read-only check of the UCM parser (no writes): `alsaucm -c mt6893_mt6359_d list`.
+2. **Tiny playback silence check** (1 s of zero samples, 48 kHz stereo, only the mute-only `Playback_1` path; the codec HP/RCV/LOL outputs stay `Open` and no amplifier is enabled):
+   ```sh
+   # on the phone, as root
+   export SYSTEMD_PAGER=cat PAGER=cat
+   alsaucm -c mt6893_mt6359_d set _verb HiFi
+   alsaucm -c mt6893_mt6359_d set _enadev 'Mute Playback'
+   timeout 3 aplay -D hw:0,0 -f S16_LE -r 48000 -c 2 -d 1 /dev/zero
+   echo "aplay rc=$?"
+   alsaucm -c mt6893_mt6359_d set _disdev 'Mute Playback'
+   ```
+   **Expected:** `alsaucm` applies the verb and device without error (it only sets `ADDA_DL_CH1 DL1_CH1` / `ADDA_DL_CH2 DL1_CH2`, no output mux), `aplay` exits 0 after about 1 s and the phone remains **completely silent** (no pop, click, hiss, tone, buzz or rattle). Listen from 20 cm. Any audible sound, `alsaucm` error, `aplay` failure other than a clean exit 0, or dmesg I2C/MT6359/ASoC error: stop, disable the device, roll back to R13 (14e).
+3. **Short mic capture** (1 s mono, 48 kHz, AIN0 -> PGA_L -> ADC_L -> UL1; do not play it back over the speakers):
+   ```sh
+   # on the phone, as root
+   alsaucm -c mt6893_mt6359_d set _enadev 'Mic'
+   timeout 4 arecord -D hw:0,1 -f S16_LE -r 48000 -c 1 -d 1 /tmp/nord2-example-16
+   echo "arecord rc=$?"
+   ls -l /tmp/nord2-example-16; sha256sum /tmp/nord2-example-16
+   alsaucm -c mt6893_mt6359_d set _disdev 'Mic'
+   alsaucm -c mt6893_mt6359_d set _verb HiFi
+   ```
+   **Expected:** `alsaucm` applies the capture route without error (UL1 -> ADDA_UL -> MTKAIF, MISO0 -> UL1, UL_SRC_MUX AMIC, PGA_L_MUX AIN0, ADC_L_MUX Left Preamplifier), `arecord` exits 0 and creates a non-empty ~96 kB mono 48 kHz file with no dmesg I2C/PMIC/ASoC error and no audible click or hum. Record whether the captured level is plausible (quiet room); do not judge microphone quality from one sample. Any error, warning, kernel oops, audible speaker output or log flood: disable the device and roll back (14e).
+
+**Still unproven in R14 until the phone test runs:** that the card enumerates `Playback_1`/`Capture_1` on the phone, that the UCM files parse and apply on the device, that the DL1 -> ADDA_DL digital silence path triggers with no analogue output, that the AIN0 capture path works or captures usable audio, audible silence, that no codec gain/micbias/mic-type default misbehaves, and everything about speakers, earpiece, headphone, headset, calls, Bluetooth/USB audio, TFA9874 amplifier and `tfa98xx.cnt`. QEMU and `make verify` prove only the package upgrade/rollback path, image contents and offline DT/module/UCM structure.
+
+### 14e. Back to R13
+
+**OWNER OK.** Package part `[QEMU]`, flash `[unverified]`. If R14 does not start, flash the saved R13 phone recovery image first; the rootfs modules are replaced by this package rollback once SSH returns.
+
+1. On the phone, as root:
+   ```sh
+   denniz-ui stop
+   cp /etc/apk/world /root/nord2-example-33
+   echo y | apk add --repositories-file /dev/null -X /root/nord2-example-14/rollback linux-oneplus-denniz=7.3.3-r14 oneplus-denniz-mobile=0.1-r3
+   cp /root/nord2-example-33 /etc/apk/world
+   sync; sha256sum /boot/boot.img       # expected LOCAL-ARTIFACT-DIGEST, the R13 phone image
+   ```
+   Rollback package hashes: `linux-oneplus-denniz-7.3.3-r14.apk` `e6f64199…`, `oneplus-denniz-mobile-0.1-r3.apk` `41df8e4b…`.
+2. Enter fastboot and check the device as in step 3; without SSH use the power button and boot menu. On the PC, in `$S`:
+   ```sh
+   sha256sum r13-boot.img               # LOCAL-ARTIFACT-DIGEST
+   fastboot flash recovery r13-boot.img
+   fastboot reboot recovery
+   ```
+
+**Proven on build-host.example.invalid/PC only so far:** offline build, `make verify`, 63 kernel/DT checks and 77 audio checks, and QEMU R13->R14 upgrade/boot/rollback/R13 boot. **Unproven:** everything on the phone (installed packages, phone-built boot image, flash, enumeration of `Playback_1`/`Capture_1`, UCM parsing, silence playback, mic capture, audible silence, codec state) and any output to speakers/earpiece/headphone/headset.
+
 ## Known gaps
 
 - **The login name is not in the repo.**
