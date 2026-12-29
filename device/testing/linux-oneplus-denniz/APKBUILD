@@ -3,8 +3,8 @@ maintainer=""
 _flavor="oneplus-denniz"
 pkgname=linux-$_flavor
 pkgver=7.3.3
-pkgrel=20
-pkgdesc="DIAGNOSTIC R16-DIAG1 (i2c8 timeout logging, not for production): MT6893 kernel for OnePlus Nord 2 5G"
+pkgrel=21
+pkgdesc="DIAGNOSTIC R16-DIAG2 (i2c8 timeout logging, not for production): MT6893 kernel for OnePlus Nord 2 5G"
 url="https://github.com/MT6891-Mainline/linux"
 arch="aarch64"
 license="GPL-2.0-only"
@@ -85,7 +85,7 @@ fb0b62cb80509c8bfd46dbdff3289c7240af4ef3564a6c7e0c56ed38aafc71183485044a5cf72058
 6f098608605d4a32ee9add8003f02a28990d230791a01446e813562b69c76d791bf45a74613d5da562730580749ea26ef87d9e9d06581fdb35f6584a4d9fa4f4  denniz-audio-mic.patch
 678588124e91551355ad02fe5f9882cd1af7ce86acd45ee680105614a496290d03c7d1c78ba1f7d2772d1a006c6c92d6fb65eabbb4fdfbb4887f00026e3ea337  denniz-audio-amp.patch
 386ad193fbbde3e87585dac66d3c56c64f39d71caf1dd991e2d49cc550d49540a2c74c77600634a9a8bf9d1fa5d9ddbdfbcbdb6a3400a3919cd0033e52084259  denniz-audio-speaker.patch
-8db38270f4d16be97dbf65ea5088dd23dad1f656eeb3b5c3796b565b044d12fc3704da2f566662d25e7f1644f94e1348cfc2401123de54c20ca1bbf252dec8af  denniz-i2c8-diag.patch
+e5539733d6de0ed7bcc6860416305b57d07aee640f8cd7d1290ee75a8c894b68b53bf2e18ef6c9274432060bb637c018fbd7aecd88760dd38a9e705bbe7a27f1  denniz-i2c8-diag.patch
 136f47472f95c78647329684dd60e4ac4a79766576b76c9f2b532b52ccd7b5d6c5396ddca9e98b7b9cced0f9106fd8f2634eb3d46cfd28d38f749e419c689ded  denniz_fastboot_handoff.c
 1d50b98ac8b28fb3ede855f9a8e52537dab3ad93db14754c02d9014028b9e32f60b5d3ef2d59bba10b6b5c283fb59a9ad32e4e14ebe13a4f41f0a47d7e377bb6  denniz-handoff.Kbuild
 "

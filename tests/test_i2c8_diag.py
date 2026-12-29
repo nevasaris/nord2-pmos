@@ -1,4 +1,4 @@
-"""R16-DIAG1: run the i2c8 diagnostic code against fake registers and check exactly what it touches."""
+"""R16-DIAG2: run the i2c8 diagnostic code against fake registers and check exactly what it touches."""
 
 from __future__ import annotations
 
@@ -45,6 +45,8 @@ static u16 readw(char *p) { printf("I2C %lx\n", (long)(p - i2c_mem)); return 0xf
 static u32 readl(char *p) { printf("DMA %lx\n", (long)(p - dma_mem)); return 0xffffffff; }
 static u16 mtk_i2c_readw(struct mtk_i2c *i, enum I2C_REGS_OFFSET r) { return readw(i->base + i->dev_comp->regs[r]); }
 static bool __clk_is_enabled(void *c) { return true; }
+enum { IRQCHIP_STATE_PENDING, IRQCHIP_STATE_MASKED };
+static int irq_get_irqchip_state(int irq, int which, bool *state) { printf("GIC %d %d\n", irq, which); *state = which; return 0; }
 static unsigned long clk_get_rate(void *c) { return 124800000; }
 static int scnprintf(char *b, size_t n, const char *f, ...)
 { va_list a; va_start(a, f); int r = vsnprintf(b, n, f, a); va_end(a); return r < (int)n ? r : (int)n - 1; }
@@ -61,7 +63,7 @@ int main(void)
 	struct i2c_msg m[2] = { { 0x34, 0, 1, &reg }, { 0x34, 1, 2, data } };
 
 	printf("other controller %d\n", denniz_diag_match(&i, m));
-	i.diag.left = DENNIZ_DIAG_REPORTS;
+	i.diag.left = DENNIZ_DIAG_REPORTS; i.diag.irq = 77;
 	m[0].addr = 0x50; printf("other address %d\n", denniz_diag_match(&i, m));
 	m[0].addr = 0x37; printf("left amp %d\n", denniz_diag_match(&i, m));
 	m[0].addr = 0x34; printf("right amp %d\n", denniz_diag_match(&i, m));
@@ -122,22 +124,23 @@ class DiagPatchTests(unittest.TestCase):
 
     def test_timeout_reads_exactly_the_approved_registers(self):
         both = [0x24, 0xc, 0x8, 0xf4, 0xe4, 0x4, 0x10, 0x14, 0x44, 0x18, 0x20, 0x2c, 0x28, 0x30, 0x34]
-        want = [f"I2C {offset + bank:x}" for offset in both for bank in (0, 0x100)] + ["I2C 48", "I2C 140", "I2C 184"]
+        want = [f"I2C {offset + bank:x}" for offset in both for bank in (0, 0x100)] + ["I2C 48", "I2C 40", "I2C 140", "GIC 77 0", "GIC 77 1"]
         want += [f"DMA {offset:x}" for offset in (0, 4, 8, 0xc, 0x24, 0x28, 0x50, 0x18)]
         self.assertCountEqual(self.part["timeout"].splitlines(), want)
-        # FIFO data in each bank, and the DMA buffer address registers
-        for never in ("I2C 0", "I2C 100", "DMA 1c", "DMA 20", "DMA 54", "DMA 58"):
+        # FIFO data and ERROR in each bank, and the DMA buffer address registers
+        for never in ("I2C 0", "I2C 100", "I2C 84", "I2C 184", "DMA 1c", "DMA 20", "DMA 54", "DMA 58"):
             self.assertNotIn(never, self.part["timeout"].splitlines())
 
     def test_reports_never_read_registers_and_are_bounded(self):
-        self.assertNotRegex(self.part["printed"], r"(?m)^(I2C|DMA) ")
+        self.assertNotRegex(self.part["printed"], r"(?m)^(I2C|DMA|GIC) ")
         self.assertEqual(self.part["printed"].count("LOG "), 4)
         self.assertIn("DEBUGSTAT=ffff/ffff", self.part["printed"])
         self.assertIn("IO_CONFIG=ffff/ffff\n", self.part["printed"])  # the line buffer is not cut off
+        self.assertIn("gic pending=0 masked=1 err=0 ", self.part["printed"])
         self.assertIn("after budget 0", self.part["budget"])
 
     def test_completed_transfer_reports_interrupts_without_register_reads(self):
-        self.assertNotRegex(self.part["completed"], r"(?m)^(I2C|DMA) ")
+        self.assertNotRegex(self.part["completed"], r"(?m)^(I2C|DMA|GIC) ")
         self.assertEqual(self.part["completed"].count("LOG "), 1)
         self.assertIn("ret=-6 irqs=2 irq_or=0003 irq_last=0001 ", self.part["completed"])
 
@@ -156,7 +159,7 @@ class DiagPatchTests(unittest.TestCase):
         recipe = (PACKAGE / "APKBUILD").read_text()
         self.assertIn(f"{hashlib.sha512(PATCH.read_bytes()).hexdigest()}  {PATCH.name}\n", recipe)
         self.assertRegex(recipe, r"denniz-audio-speaker\.patch\n\tdenniz-i2c8-diag\.patch\n\tdenniz_fastboot")
-        self.assertIn('pkgdesc="DIAGNOSTIC R16-DIAG1', recipe)
+        self.assertIn('pkgdesc="DIAGNOSTIC R16-DIAG2', recipe)
 
 
 if __name__ == "__main__":
