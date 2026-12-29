@@ -2553,6 +2553,99 @@ Preconditions: phone on R19 (`7.3.3-r24`, mobile `0.1-r7`, device `0.5-r0`, opti
 
 **Not proven by the offline checks:** TFA9874 hardware `PWDN`/DAPM status and absence of pop at stream start/stop, actual PipeWire idle suspend timing and no-autoplay at a real boot/login, the Phosh login-sound mask path on the phone, phone UCM syntax via `alsaucm`, phone rollback, and any thermal/display/touch effect. QEMU would prove package upgrade/rollback/boot only, not audio.
 
+## 24. R20: build-host.example.invalid build, checks, bundle, QEMU and supervised phone plan (offline, 2026-12-29)
+
+R20 changes only `oneplus-denniz-mobile` `0.1-r7 -> 0.1-r8`; linux `7.3.3-r24`, device `0.5-r0`, mesa `999926.3.3-r0` and optional `firmware-oneplus-denniz-tfa-private 1-r0` are unchanged. **Phone not touched in this worker:** no contact, install, flash, reboot, playback or push. This section records the completed offline build/checks and the owner-approved phone plan; it supersedes the “not run” note in 23a for the offline part.
+
+### 24a. Offline build, hashes and checks (no phone contact)
+
+Local checkout `pipeline.conf` points to the new build-host.example.invalid root `~/nord2-work/denniz-pipeline-r20`; the old R18/R19 pipelines were left untouched. The new root was seeded from R19 (read-only source) with the phone-trusted key in `work/config_abuild`/`work/config_apk_keys`, `private/` (`host-test.pub`, `login-hash`), R19 `state.json`, signed packages in `work/packages` and caches (`cache_*`); `make bootstrap` cloned pmaports, staged donor/firmware inputs and copied the dev toolchain. `make plan` reported REUSE for firmware, linux, device and mesa, and REBUILD only for `oneplus-denniz-mobile`. `make image` was run detached with a log from clean committed HEAD `REWRITTEN-COMMIT` (`dirty: false`); build took 141.3 s (mobile build 20.7 s, install 99.7 s, export 15.7 s, verify 4.8 s).
+
+| R20 host artifact | Value |
+| --- | --- |
+| Build ID / commit | `EXAMPLE-BUILD-ID` / `REWRITTEN-COMMIT`, clean, `make image` |
+| Host artifact directory | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r20/artifacts/EXAMPLE-BUILD-ID` |
+| `linux-oneplus-denniz-7.3.3-r24.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (reused R19 APK, phone-trusted key, identical file) |
+| `oneplus-denniz-mobile-0.1-r8.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (signed by phone-trusted key) |
+| `device-oneplus-denniz-0.5-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (reused R19 APK) |
+| `mesa-999926.3.3-r0.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (reused R19 APK) |
+| `firmware-oneplus-denniz-private-1-r1.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (reused R19 APK) |
+| `boot.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (host/QEMU-only; phone image generated at install; differs from R19 host image only by rootfs/initramfs metadata) |
+| `oneplus-denniz.img` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (do not flash) |
+| `kernel.config` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (same as R19) |
+| Kernel `Image` SHA-256 (unpacked from `boot.img`) | `LOCAL-ARTIFACT-DIGEST`; release `7.3.3-oneplus-denniz` (identical to R19) |
+| Denniz DTB SHA-256 | `LOCAL-ARTIFACT-DIGEST` (identical to R19) |
+| `check/check.log` / `check/audio-check.log` SHA-256 | `LOCAL-ARTIFACT-DIGEST` / `LOCAL-ARTIFACT-DIGEST` |
+| `check/compare-r19.log` / `check/compare-mobile.log` SHA-256 | `LOCAL-ARTIFACT-DIGEST` / `LOCAL-ARTIFACT-DIGEST` |
+| Upgrade bundle | `build-host.example.invalid:~/nord2-work/denniz-pipeline-r20/upgrade-from-r19` |
+| Its `SHA256SUMS` SHA-256 | `LOCAL-ARTIFACT-DIGEST` |
+| `upgrade/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (only mobile `0.1-r8`) |
+| `rollback/aarch64/APKINDEX.tar.gz` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (mobile `0.1-r7`) |
+| Rollback mobile `0.1-r7.apk` SHA-256 | `LOCAL-ARTIFACT-DIGEST` (R19 package, phone-trusted key) |
+| Signing key | `builder@local-example.rsa.pub`, `LOCAL-ARTIFACT-DIGEST` |
+
+Checked on PC/build-host.example.invalid, 2026-12-29 (no phone contact):
+
+| Check | Result |
+| --- | --- |
+| `make check` / `make test` | `make check` PASS; `make test`: 215 run, `OK (skipped=8)` |
+| `make plan` | REUSE firmware/linux/device/mesa; REBUILD only `oneplus-denniz-mobile` |
+| `make verify BUILD=EXAMPLE-BUILD-ID` | PASS: files match `SHA256SUMS`; boot image `verify-recovery-image.py` PASS; GPT root/boot UUIDs match cmdline; kernel release `7.3.3-oneplus-denniz`; initramfs `dm_mod`; nura rootfs with matching modules; matched Denniz pair; DT display/touch rows 0-1679, 30 Hz, 3.0 V touch supply, no GPU table; `e2fsck` clean; packages linux `7.3.3-r24`, device `0.5-r0`, mobile `0.1-r8`, mesa `999926.3.3-r0`, phosh/phoc/pipewire/wireplumber, 824 total; Panfrost/Mali-G77; FT3518 driver; first boot SSH/NetworkManager on, touch blocked, shell off, suspend masked, LVTS mode 3; rescue key/root locked/private Wi-Fi calibration |
+| `check/check_r20.py` | 86/86 PASS (`check/check.log`): R9-R19 DT/kernel/config checks plus R20 kernel `Image` unchanged `039a8b53…`, DTB unchanged `38901c49…`, `kernel.config` unchanged `b1808d94…`; DT `mic-type-0 = <3>`, micbias 2500 mV, sound pinctrl `aud_gpio_i2s3_off/on` |
+| `check/r20_audio.py` | 135/135 PASS (`check/audio-check.log`): DT/card/codec/tfa modules, linux APK signed by phone-trusted key and identical to R19, mobile `0.1-r8` signed, `Speaker.conf` persistent verb with `SectionVerb` + Speaker/Mic devices + AIN0 routes and `Speakers Switch` stream-gated pin, `HiFi.conf` unchanged, `90-denniz-sound.conf` with `device.disabled = false` and no old `90-denniz-no-autosound.conf`, `denniz-ui-session` masks `libcanberra-login-sound.desktop` with `Hidden=true`, container unchanged |
+| `compare.py` vs R19 | linux APK identical (4213 files/1596 modules, no changed file); mobile APK changes only `.PKGINFO`, `.SIGN.RSA.builder@local-example.rsa.pub`, `usr/lib/denniz/denniz-ui-session`, `usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf`, removed `90-denniz-no-autosound.conf`, added `90-denniz-sound.conf`; device/mesa/firmware APK hashes identical to R19 |
+| QEMU: R19 base, upgrade, R20 boot, rollback, R19 boot | PASS (`build-host.example.invalid:~/nord2-work/denniz-pipeline-r20/vm-upgrade-r20/upgrade-test.log`, sha256 `LOCAL-ARTIFACT-DIGEST`). Base = R19 artifact `EXAMPLE-BUILD-ID` (`mobile 0.1-r7`, `linux 7.3.3-r24`), prestate installs TFA firmware `1-r0` `600 root:root` `635300fb…`; bundle hash `e508256c…` verifies; dry run lists exactly `(1/1) Upgrading oneplus-denniz-mobile (0.1-r7 -> 0.1-r8)` and no linux/device/firmware change; after upgrade mobile `0.1-r8`, linux `7.3.3-r24`, device `0.5-r0`, firmware `1-r0`, world unchanged, `/boot/boot.img` unchanged `e72d5073…`; R20 boots with R20 UCM `Speaker.conf` (persistent verb + Mic), `90-denniz-sound.conf` present, old rule absent, session mask present, R19 HiFi route unchanged, audio modules present; `/boot/boot.img` unchanged; R20 boots again with same image; rollback restores mobile `0.1-r7`, old `90-denniz-no-autosound.conf` (`device.disabled = true`), old `Speaker.conf` (no Mic device) and old session, `/boot/boot.img` unchanged `e72d5073…`; R19 boots again with world unchanged. QEMU uses a plain Linux 7.3.3 kernel with no modules and proves package upgrade/rollback/boot only, not audio |
+
+R20 commands used (local checkout; `pipeline.conf` gitignored points to `~/nord2-work/denniz-pipeline-r20`):
+
+```sh
+make plan
+make image
+make verify BUILD=EXAMPLE-BUILD-ID
+make check
+make test
+```
+
+build-host.example.invalid checks/bundle/QEMU (no phone target):
+
+```sh
+R20=$HOME/nord/denniz-pipeline-r20; A=$R20/artifacts/EXAMPLE-BUILD-ID
+python3 $R20/check/check_r20.py "$A/boot.img" "$A/kernel.config" $R20/check
+python3 $R20/check/r20_audio.py $R20/check "$A/kernel.config"   $R20/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r24.apk   $R20/work/packages/edge/aarch64/oneplus-denniz-mobile-0.1-r8.apk   $HOME/nord/denniz-pipeline-r19/vm-upgrade-r19/bundle/prestate/aarch64/firmware-oneplus-denniz-tfa-private-1-r0.apk
+python3 $R20/check/compare.py $HOME/nord/denniz-pipeline-r19/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r24.apk   $R20/work/packages/edge/aarch64/linux-oneplus-denniz-7.3.3-r24.apk
+python3 $R20/check/compare.py $HOME/nord/denniz-pipeline-r19/work/packages/edge/aarch64/oneplus-denniz-mobile-0.1-r7.apk   $R20/work/packages/edge/aarch64/oneplus-denniz-mobile-0.1-r8.apk
+$R20/make-r20-bundle.sh EXAMPLE-BUILD-ID
+python3 $R20/qemu-upgrade-test-r20.py LOCAL-ARTIFACT-DIGEST
+```
+
+### 24b. Supervised phone trial (OWNER OK required; phone untouched here)
+
+Preconditions: phone on R19 (`linux-oneplus-denniz 7.3.3-r24`, mobile `0.1-r7`, device `0.5-r0`, optional `firmware-oneplus-denniz-tfa-private 1-r0`, container `/usr/lib/firmware/tfa98xx.cnt` `600 root:root` sha256 `635300fb…`, `/boot/boot.img` saved hash `99df387e…` from 22c, old rule `/usr/share/wireplumber/wireplumber.conf.d/90-denniz-no-autosound.conf` `c0e07656…` present); cool start below 40 °C SoC / 35 °C battery, out of case on a non-flammable surface. Keep `/root/nord2-example-49` (rollback mobile `0.1-r7`, rollback packages) and the R19 boot images retained. **Stop limits: 60 °C SoC, 42 °C battery, +10 °C from start, >5 °C/s rise, unreadable/frozen sensor 10 s, SSH loss 15 s, any kernel warning/oops, any I2C/PMIC/codec/ASoC/tfa error, log flood, unexpected reset, swelling, smell, unusual heat, display flicker, touch loss or any unexpected sound.** On any stop: do not write, unplug USB first, use the established recovery route; never a plain `reboot` or a `userdata` flash. No kernel/DT/boot file changes, so no recovery flash is needed for R20.
+
+1. **Back up and install (OWNER OK).** On the phone as root:
+   ```sh
+   mkdir -p /root/nord2-example-57
+   cp -a /usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf /root/nord2-example-57/Speaker.conf.r19
+   cp -a /usr/share/wireplumber/wireplumber.conf.d/90-denniz-no-autosound.conf /root/nord2-example-57/
+   ```
+   Copy the R20 bundle to `/root/nord2-example-56`; verify `SHA256SUMS` `LOCAL-ARTIFACT-DIGEST` on PC and phone, `sha256sum -c SHA256SUMS`, signing key `3a45738c…`/`KEY-OK`, and dry-run `apk upgrade --repositories-file /dev/null -X /root/nord2-example-56/upgrade oneplus-denniz-mobile`; it must list exactly `(1/1) Upgrading oneplus-denniz-mobile (0.1-r7 -> 0.1-r8)` and no linux/device/firmware change. Apply with `denniz-ui stop` first, then `echo y | apk upgrade --repositories-file /dev/null -X /root/nord2-example-56/upgrade oneplus-denniz-mobile`, `sync`; confirm `apk info -v oneplus-denniz-mobile` is `0.1-r8`, linux `7.3.3-r24`, device `0.5-r0`, firmware `1-r0`, `/boot/boot.img` hash unchanged from the saved R19 phone image (`99df387e…`), `/etc/apk/world` unchanged, `Speaker.conf` is the R20 file (persistent verb with Speaker+Mic), `/usr/share/wireplumber/wireplumber.conf.d/90-denniz-sound.conf` present with `device.disabled = false`, `90-denniz-no-autosound.conf` absent, and `/usr/lib/denniz/denniz-ui-session` contains the `libcanberra-login-sound.desktop` mask. Restart audio services as the session user: `runuser -u user -- env XDG_RUNTIME_DIR=/run/user/10000 systemctl --user restart pipewire pipewire-pulse wireplumber`.
+2. **Supervised reboot and login check (OWNER OK, separate step).** Reboot using the owner-approved safe route (package-only change; no recovery flash needed). After SSH is back, confirm clean boot, no kernel warning/error, complete silence, packages unchanged, `/boot/boot.img` still `99df387e…`, and no new audio/I2C/PMIC/codec/ASoC/tfa dmesg errors. After the Phosh session starts confirm `~/.config/autostart/libcanberra-login-sound.desktop` has `Hidden=true` and `systemctl is-enabled canberra-system-bootup.service` is not enabled (or masked/absent), and that no login sound played and both amps stayed powered down.
+3. **Read-only card, default sink/source and idle amp check (no playback/capture yet).** Record:
+   - `pactl list cards` / `pw-cli list-objects`: card `mt6893_mt6359_denniz` visible, active profile `Speaker` with one sink and one source (not `off`), no card `off`/only `pro-audio`.
+   - `pactl info` and `pactl list sinks`/`sources`: default sink is `alsa_output.platform-sound.Speaker__Speaker__sink`, default source is `alsa_input.platform-sound.Speaker__Mic__source`, sink state `SUSPENDED` after the idle timeout.
+   - `amixer -c 0 contents`: `Speakers Switch` on, `I2S3_CH1 DL1_CH1`/`I2S3_CH2 DL1_CH2` on, `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, `PGA_L_Mux AIN0`, `ADC_L_Mux Left Preamplifier`, `PGA1 Volume 3`, `UL1_CH1/2` on (software routes armed by ACP while idle; `Speakers Switch = 1` is expected and is only the DAPM pin route).
+   - Read-only `/sys/kernel/debug/regmap/5-0034/registers` and `5-0037`: register `0x00` `SYS_CTRL0` bit 0 `PWDN` must be `1` on both TFA9874s; do not write it. Confirm both `5-0034`/`5-0037` are bound to `tfa9865`, one boot `mtkaif phases X/Y cycles X/Y` line is non-negative, display `denniz-lkfb`/`card0-DSI-1`, Phosh renderer `gpu`, touch on, charger `[auto] inhibit-charge`, 18 thermal zones, temps far below limits. Complete silence and no new dmesg error. If any amp powers up at idle, any sound appears, or any service/control/error differs, stop and restore.
+4. **Supervised quiet PipeWire tone (OWNER OK, separate step).** Play one 0.25 s -34 dBFS tone (`sha256 2a2479afa6048532f473e8bfd0076aa94eb0948414647c3e368b86bf0bee1f31`) through the default PipeWire sink at 100 % volume (`paplay --raw --format=s16le --rate=48000 --channels=2 /tmp/nord2-example-59.raw`), then restore sink volume to 40 % (`26214`). Owner must hear the tone only during playback, clean, no pop/click/buzz. Record whether `PWDN` reads back `1` on both amps after the idle timeout and `pactl list sinks` is `SUSPENDED`. Any unexpected sound or thermal stop: stop and restore.
+5. **Supervised 1 s microphone capture through PipeWire (OWNER OK, separate step).** Use the default source:
+   ```sh
+   timeout -s INT 3.0 parecord --device=@DEFAULT_SOURCE@ --rate=48000 --channels=1 --format=s16le --raw --latency-msec=100 --process-time-msec=100 /tmp/nord2-example-58.raw
+   ```
+   Owner taps/speaks during capture. Expect nonzero fraction > 0, plausible peak/RMS and no clipping (R19 22d reference: active 1 s window nonzero 47647/48000 fraction 0.9926, peak 1855, RMS 238.9, clip 0), no new dmesg error. Remove `/tmp/nord2-example-58.raw` and any tone file. **Failure reading:** if silent/zero or unexpected, record `pactl list sources`, `pw-cli` card/node state, `amixer -c 0 contents`, `PWDN` read-back, and full new dmesg (especially `mtkaif phases`/any `mtkaif_chosen_phase` line); do not change gains/mixers beyond the shipped UCM; stop and restore.
+6. **Restore outputs off (OWNER OK).** After playback/capture, stop streams, wait idle suspend, confirm `pactl list sinks` `SUSPENDED`, `PWDN=1` on both amps (`5-0034`/`5-0037`), no new dmesg error, no sound, and remove temporary files. If leaving R20 installed, card remains visible by design with outputs off; no mixer writes outside UCM.
+7. **Rollback R20 -> R19 (OWNER OK).** `denniz-ui stop; cp /etc/apk/world /root/nord2-example-65; echo y | apk add --repositories-file /dev/null -X /root/nord2-example-56/rollback oneplus-denniz-mobile=0.1-r7; cp /root/nord2-example-65 /etc/apk/world; sync` (or restore `/root/nord2-example-57/Speaker.conf.r19` and `/root/nord2-example-57/90-denniz-no-autosound.conf`, remove `90-denniz-sound.conf`), remove `~/.config/autostart/libcanberra-login-sound.desktop` if restoring old session script, and restart audio services. Confirm `apk info -v oneplus-denniz-mobile` is `0.1-r7`, linux still `7.3.3-r24`, `/boot/boot.img` still matches the saved R19 phone image `99df387e…`, old `90-denniz-no-autosound.conf` is back with `device.disabled = true`, `90-denniz-sound.conf` absent, old `Speaker.conf` restored (no Mic device), old session restored, `pactl list cards` empty, `auto_null` only sink, `Speakers Switch`/`I2S3_CH*` off, `PGA_L_Mux None`, `ADC_L_Mux Idle`, `PGA1 Volume 0`, amps `PWDN=1`. Never flash `userdata`; no flash is needed because no kernel/boot file changed. If the phone does not start, use the retained R19 recovery image and package rollback as in 22b.
+
+**Not proven by the offline checks:** TFA9874 hardware `PWDN`/DAPM idle gating and absence of pop/click at stream start/stop, actual PipeWire idle suspend timing and no-autoplay at a real boot/login, the Phosh login-sound mask path on the phone, phone UCM syntax via `alsaucm`/ACP, phone reboot/rollback, and any thermal/display/touch effect. `alsaucm` is absent on the PC; QEMU uses a plain kernel with no modules and proves package upgrade/rollback/boot only, not audio.
+
 ## Known gaps
 
 - **The login name is not in the repo.**
