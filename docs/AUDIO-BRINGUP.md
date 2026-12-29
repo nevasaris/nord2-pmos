@@ -1,13 +1,12 @@
 # Audio bring-up on the OnePlus Nord 2 5G (DN2103, denniz)
 
-Status: **R14 is built offline only (not installed on the phone): safe user
-`Playback_1`/`Capture_1` PCMs, the AIN0 `Built-In Mic` capture route and a minimal
-ALSA UCM config are added under `denniz-audio-pcm.patch` and the mobile package;
-phone state remains R13 (kernel `7.3.3-r14`, mobile `0.1-r3`) with the minimal
-MT6359 denniz card, no user PCM, no mixer write and no output routing.** R12 had
-no sound card; R13 added the card and codec modalias autoload. Next work:
-install and verify R14 offline-built packages under owner approval, then the
-TFA9874 driver plus `tfa98xx.cnt` for speakers. This note records the real
+Status: **R14 is installed and booted on the phone (2026-12-29): kernel
+`7.3.3-r15`, mobile `0.1-r4`, `Playback_1`/`Capture_1` enumerate, UCM parses and
+applies, and the 1 s mute-only playback opened cleanly with all output muxes
+`Open`. The 1 s AIN0 mic capture exited 0 but returned an all-zero WAV, so the
+capture path is not yet proven to carry microphone audio; speakers remain
+unrouted and need the TFA9874 driver plus `tfa98xx.cnt`.** R12 had no sound
+card; R13 added the card and codec modalias autoload. This note records the real
 hardware, what the mainline/fork kernel and packages have, what was changed
 locally, and the supervised phone test results.
 
@@ -139,11 +138,11 @@ the compatible and codec DAI strings. `make test` passes. Not done: `make verify
 QEMU, package build or any phone contact. `make verify` remains required before a
 phone test because the kernel/DTB changed.
 
-### R14: safe user PCM, AIN0 microphone capture route and UCM (built offline, not installed)
+### R14: safe user PCM, AIN0 microphone capture route and UCM (installed and phone-tested 2026-12-29)
 
 `denniz-audio-pcm.patch` (linux package `pkgrel=15`) extends the existing denniz
 machine driver and board DTS; `oneplus-denniz-mobile` `pkgrel=4` adds the UCM
-files and `alsa-ucm-conf` dependency. Phone not touched; card name stays
+files and `alsa-ucm-conf` dependency. Card name stays
 `mt6893_mt6359_denniz` with ALSA driver short name `mt6893_mt6359_d`.
 
 **PCM design.** The machine driver keeps the one back end `Primary Codec`
@@ -205,8 +204,8 @@ earpiece, headphone/lineout, USB-C analog headset; no TFA9874 driver,
 `tfa98xx.cnt`, I2S3, amplifier GPIO or I2C access. `Mute Playback` must never
 produce audible sound; any sound, pop, buzz, heat or I2C/asoc error is a stop.
 
-**Supervised phone test plan (only after separate owner OK for install and
-test; R14 is not installed).** Preconditions: owner present, phone out of case
+**Supervised phone test plan (ran on 2026-12-29 under separate owner approvals;
+result below).** Preconditions: owner present, phone out of case
 on a non-flammable surface, cool start below 40 °C SoC and 35 °C battery, R13
 rollback packages/recovery retained. **Stop limits: any SoC zone ≥ 60 °C or
 battery ≥ 42 °C**, +10 °C from start, >5 °C/s rise, unreadable/frozen sensor,
@@ -240,12 +239,54 @@ write, unplug USB first, use the established recovery route; never a plain
 `mic-type-0/1/2` defaults (`IDLE`) and PGA/ADC gain are not measured; the back
 mic (AIN2/AIN3, micbias2) is not routed. No MTKAIF calibration or protocol 2
 setup is done, so capture may be silent, noisy or phase-wrong even if DAPM
-powers the path. UCM control names and the 15-character card driver path are
-checked offline only and could differ at runtime. `Playback_1` is intended to
-stay mute, but DAPM may power MT6359/AFE digital blocks and clock supplies on
-first open, so the first phone test is read-only first and silence must be
-listened for. No QEMU or hardware test has run for this change; `make verify`
-remains required for the phone kernel/DTB.
+powers the path. The phone test confirmed the whole capture chain opens but
+returns zeros. `Playback_1` stays mute and the output muxes remained `Open` in
+the phone test, but audible silence could not be listened to remotely. QEMU
+and `make verify` passed; neither proves the phone audio hardware.
+
+### Result of the R14 phone install, enumeration and tiny test, 2026-12-29
+
+R14 build `EXAMPLE-BUILD-ID`, kernel build `Tue Dec 29 04:02:06 UTC 2026`,
+packages `7.3.3-r15` / `0.1-r4`, phone recovery image `801ae24f…`; full session
+table in [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 14.
+
+- `/proc/asound/cards`: card 0 `[mt6893mt6359den]` `mt6893_mt6359_d -
+  mt6893_mt6359_denniz`; `/proc/asound/pcm`: `00-00: Playback_1 (playback 1)`,
+  `00-01: Capture_1 (capture 1)`; `aplay -l` shows card 0 device 0 and
+  `arecord -l` card 0 device 1.
+- `lsmod`: `mt6893_mt6359_denniz`, `snd_soc_mt8192_afe`, `snd_soc_mt6359`,
+  `snd_soc_mtk_common` and core ALSA autoloaded. UCM files installed at
+  `mt6893_mt6359_d/mt6893_mt6359_denniz.conf` and `OnePlus/Denniz/HiFi.conf`.
+- DT `sound` has compatible `mediatek,mt6893-mt6359-denniz`, model
+  `mt6893_mt6359_denniz` and six `pinctrl-names`; i2c8 `disabled`; no amplifier
+  message in dmesg.
+- Read-only mixer: outputs `Open`/off, including `ADDA_DL_CH1 DL1_CH1`,
+  `ADDA_DL_CH2 DL1_CH2`, `UL1_CH1 ADDA_UL_CH1`, `PGA_L_Mux` `None` and
+  `ADC_L_Mux` `Idle`.
+- **Mute Playback**: `alsaucm -b` with `set _verb HiFi` + `set _enadev 'Mute
+  Playback'` applied `ADDA_DL_CH1 DL1_CH1` and `ADDA_DL_CH2 DL1_CH2` on while
+  `HP Mux`/`RCV Mux`/`LOL Mux` stayed `Open`; `aplay -D hw:0,0 -f S16_LE -r
+  48000 -c 2 -d 1 /dev/zero` exited 0; no dmesg error. Output muxes and mux
+  bits were restored off afterwards. Audible silence was not listened to
+  remotely.
+- **Mic**: UCM applied `UL1_CH1 ADDA_UL_CH1` on, `ADDA_UL_Mux MTKAIF`,
+  `MISO0_MUX UL1_CH1`, `AIF Out Mux Normal Path`, `UL_SRC_MUX AMIC`, `PGA_L_Mux
+  AIN0`, `ADC_L_Mux Left Preamplifier`; `arecord -D hw:0,1 -f S16_LE -r 48000 -c
+  1 -d 1 /tmp/nord2-example-16` exited 0 and wrote 96044 bytes (48000 frames). All
+  48000 samples are zero (min/max/dc 0, RMS 0): no microphone signal captured.
+  No error or warning in dmesg. Mixer restored off after the test.
+- **UCM quirk found:** separate `alsaucm -c mt6893_mt6359_d set _enadev ...`
+  processes returned `No such file or directory` and changed nothing; batch
+  mode with `set _verb HiFi` in the same process applied the sequences, and
+  `_disdev` reverted the csets only in a process where the device had been
+  enabled (enable+disable in one batch).
+- Temps stayed 30.5 °C battery, 38.9–40.3 °C SoC peak; no kernel warning, oops,
+  I2C/ASoC error, SSH loss or unexpected sound.
+
+Next blocker: find why AIN0 capture returns zero samples (micbias/mic-type
+settings, codec PGA/ADC gain, MTKAIF clocking or mic routing), then the TFA9874
+speaker amplifier driver and `tfa98xx.cnt`. Do not enable the chopin card or
+route speakers.
 
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 
