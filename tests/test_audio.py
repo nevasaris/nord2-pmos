@@ -15,6 +15,10 @@ REPO = Path(__file__).resolve().parent.parent
 PACKAGE = REPO / "device/testing/linux-oneplus-denniz"
 PATCH = PACKAGE / "denniz-audio-dt.patch"
 CARD_PATCH = PACKAGE / "denniz-audio-card.patch"
+PCM_PATCH = PACKAGE / "denniz-audio-pcm.patch"
+MOBILE = REPO / "device/testing/oneplus-denniz-mobile"
+UCM_MAIN = MOBILE / "mt6893_mt6359_denniz.conf"
+UCM_HIFI = MOBILE / "denniz-HiFi.conf"
 DTS = "arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts"
 DTSI = "arch/arm64/boot/dts/mediatek/mt6893.dtsi"
 DEFCONFIG = "arch/arm64/configs/denniz_defconfig"
@@ -47,6 +51,12 @@ def removed(path: str, patch: Path = PATCH) -> str:
     )
 
 
+def code_lines(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    return "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith(("*", "/*", "//", "#")))
+
+
 def new_file(path: str, patch: Path = CARD_PATCH) -> str:
     text = patch.read_text()
     match = re.search(rf"(?ms)^--- /dev/null\n\+\+\+ b/{re.escape(path)}\n(.*?)(?=^--- |\Z)", text)
@@ -66,7 +76,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=14\n", recipe)
+        self.assertIn("pkgrel=15\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -187,6 +197,127 @@ class AudioCardPatchTests(unittest.TestCase):
         self.assertIn("mt6893-mt6359-denniz.o", added(MT8192_MAKEFILE, CARD_PATCH))
 
 
+class AudioPcmPatchTests(unittest.TestCase):
+    def test_pcm_patch_is_packaged_after_the_card_patch(self):
+        recipe = (PACKAGE / "APKBUILD").read_text()
+        self.assertIn("\tdenniz-audio-pcm.patch\n", recipe)
+        digest = hashlib.sha512(PCM_PATCH.read_bytes()).hexdigest()
+        self.assertIn(f"{digest}  denniz-audio-pcm.patch\n", recipe)
+        self.assertLess(recipe.index("denniz-audio-card.patch\n"),
+                        recipe.index("denniz-audio-pcm.patch\n"))
+
+    def test_pcm_patch_touches_only_the_board_dts_and_card_driver(self):
+        headers = re.findall(r"^--- a/([^\t\n]+)", PCM_PATCH.read_text(), re.MULTILINE)
+        self.assertEqual(headers, [DTS, CARD_DRIVER])
+
+    def test_user_pcms_use_dl1_ul1_and_only_48k_1_or_2_channels(self):
+        source = code_lines(added(CARD_DRIVER, PCM_PATCH))
+        for marker in (
+            'SND_SOC_DAILINK_DEFS(playback1,',
+            'COMP_CPU("DL1")',
+            'SND_SOC_DAILINK_DEFS(capture1,',
+            'COMP_CPU("UL1")',
+            '.name = "Playback_1"',
+            '.name = "Capture_1"',
+            '.playback_only = 1',
+            '.capture_only = 1',
+            '.dynamic = 1',
+            '.ops = &mtk_soundcard_common_playback_ops',
+            '.ops = &mtk_soundcard_common_capture_ops',
+            'mt6893_pcm_playback_channels[] = { 1, 2 }',
+            'mt6893_pcm_playback_rates[] = { 48000 }',
+            'mt6893_pcm_capture_channels[] = { 1, 2 }',
+            'mt6893_pcm_capture_rates[] = { 48000 }',
+            '.pcm_constraints = mt6893_pcm_constraints',
+            'return mt8192_afe_gpio_init(card->dev);',
+        ):
+            self.assertIn(marker, source)
+        for forbidden in ("I2S3", "SNDRV_PCM_RATE_16000", "SNDRV_PCM_RATE_96000"):
+            self.assertNotIn(forbidden, source)
+
+    def test_only_safe_microphone_capture_dapm_route_is_added(self):
+        code = code_lines(added(CARD_DRIVER, PCM_PATCH))
+        self.assertIn('SND_SOC_DAPM_MIC("Built-In Mic", NULL)', code)
+        self.assertIn('{ "AIN0", NULL, "Built-In Mic" }', code)
+        routes = re.findall(r'\{ "([^"]+)", NULL, "([^"]+)" \}', code)
+        self.assertEqual(routes, [("AIN0", "Built-In Mic")])
+        for forbidden in (
+            "Receiver", "Headphone", "LINEOUT", "I2S3", "TFA", "tfa98",
+            "cs35l41", "HP Mux", "RCV Mux", "LOL Mux", "DAC In Mux",
+            "regmap", "i2c_transfer", "i2c_smbus", "gpio_request",
+            "gpiod_set_value", "of_get_named_gpio", "snd_soc_component_write",
+        ):
+            self.assertNotIn(forbidden, code)
+
+    def test_dt_adds_only_afe_interface_pinctrl_states(self):
+        code = code_lines(added(DTS, PCM_PATCH))
+        for marker in (
+            'pinctrl-names = "aud_clk_mosi_off", "aud_clk_mosi_on",',
+            '"aud_dat_mosi_off", "aud_dat_mosi_on",',
+            '"aud_dat_miso_off", "aud_dat_miso_on";',
+            'pinctrl-0 = <&aud_clk_mosi_off>;',
+            'pinctrl-1 = <&aud_clk_mosi_on>;',
+            'pinctrl-2 = <&aud_dat_mosi_off>;',
+            'pinctrl-3 = <&aud_dat_mosi_on>;',
+            'pinctrl-4 = <&aud_dat_miso_off>;',
+            'pinctrl-5 = <&aud_dat_miso_on>;',
+        ):
+            self.assertIn(marker, code)
+        for forbidden in ("i2c", "TFA", "tfa98", "cs35l41", "speaker", "sound-dai",
+                          "aud_gpio_i2s3", "amp"):
+            self.assertNotIn(forbidden, code)
+
+
+class AudioUcmTests(unittest.TestCase):
+    def test_mobile_package_installs_ucm_files(self):
+        recipe = (MOBILE / "APKBUILD").read_text()
+        self.assertIn("pkgrel=4\n", recipe)
+        self.assertIn("\talsa-ucm-conf\n", recipe)
+        for name in (UCM_MAIN.name, UCM_HIFI.name):
+            self.assertIn(f"\t{name}\n", recipe)
+            self.assertIn(f"{hashlib.sha512((MOBILE / name).read_bytes()).hexdigest()}  {name}\n",
+                          recipe)
+        self.assertIn('/usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/mt6893_mt6359_denniz.conf',
+                      recipe)
+        self.assertIn('/usr/share/alsa/ucm2/OnePlus/Denniz/HiFi.conf', recipe)
+
+    def test_ucm_matches_the_stable_card_names(self):
+        main = UCM_MAIN.read_text()
+        for marker in ("Syntax 4", 'SectionUseCase."HiFi"',
+                       'File "/OnePlus/Denniz/HiFi.conf"'):
+            self.assertIn(marker, main)
+        # Driver short name from /proc/asound/cards is truncated to 15 chars;
+        # the card long name stays mt6893_mt6359_denniz.
+        self.assertIn("mt6893_mt6359_d", "conf.d/mt6893_mt6359_d/mt6893_mt6359_denniz.conf")
+        self.assertTrue(UCM_HIFI.is_file())
+
+    def test_ucm_keeps_outputs_open_and_routes_only_capture(self):
+        hifi = code_lines(UCM_HIFI.read_text())
+        for marker in (
+            'SectionVerb', 'SectionDevice."Mute Playback"', 'SectionDevice."Mic"',
+            "cset \"name='HP Mux' Open\"",
+            "cset \"name='RCV Mux' Open\"",
+            "cset \"name='LOL Mux' Open\"",
+            "cset \"name='ADDA_DL_CH1 DL1_CH1' 1\"",
+            "cset \"name='ADDA_DL_CH2 DL1_CH2' 1\"",
+            "cset \"name='UL1_CH1 ADDA_UL_CH1' 1\"",
+            "cset \"name='ADDA_UL_Mux' MTKAIF\"",
+            "cset \"name='MISO0_MUX' UL1_CH1\"",
+            "cset \"name='AIF Out Mux' Normal Path\"",
+            "cset \"name='UL_SRC_MUX' AMIC\"",
+            "cset \"name='PGA_L_Mux' AIN0\"",
+            "cset \"name='ADC_L_Mux' Left Preamplifier\"",
+            'PlaybackPCM "hw:${CardId},0"',
+            'CapturePCM "hw:${CardId},1"',
+            'CaptureChannels 1',
+        ):
+            self.assertIn(marker, hifi)
+        for forbidden in ("Audio Playback", "Voice Playback", "Playback_L_DAC",
+                          "Speaker", "Earpiece", "Headphone", "Receiver",
+                          "tfa", "TFA", "i2c"):
+            self.assertNotIn(forbidden, hifi)
+
+
 class AudioDocTests(unittest.TestCase):
     def test_document_has_hardware_evidence_and_limits(self):
         text = DOC.read_text()
@@ -239,6 +370,28 @@ class AudioDocTests(unittest.TestCase):
             "rollback",
             "60 °C",
             "42 °C",
+        ):
+            self.assertIn(marker, text)
+
+
+    def test_document_records_the_r14_mute_only_pcm_and_ucm_step(self):
+        text = DOC.read_text()
+        for marker in (
+            "R14",
+            "denniz-audio-pcm",
+            "Playback_1",
+            "Capture_1",
+            "Built-In Mic",
+            "Mute Playback",
+            "mt6893_mt6359_d",
+            "ucm2",
+            "mute-only",
+            "AIN0",
+            "no MTKAIF calibration",
+            "unproven",
+            "60 °C",
+            "42 °C",
+            "make verify",
         ):
             self.assertIn(marker, text)
 

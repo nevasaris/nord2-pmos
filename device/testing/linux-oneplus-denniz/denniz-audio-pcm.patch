@@ -1,0 +1,176 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3395,13 +3395,24 @@
+  * Minimal MT6893 AFE + MT6359 codec card.  The audsys/audio-controller node
+  * already owns the AFE clock list (aud_afe_clk, aud_dac_clk, aud_adc_clk,
+  * top_mux_audio*, apll*); this node only wires the AFE platform to the PMIC
+- * codec.  No I2S3/TFA9874 amplifier, DAPM route or jack is attached.
++ * codec.  The pinctrl states are the SoC-to-MT6359 audio interface pins used
++ * by the AFE ADDA path; no I2S3/TFA9874 amplifier, output DAPM route or jack
++ * is attached.
+  */
+ &{/} {
+ 	sound: sound {
+ 		compatible = "mediatek,mt6893-mt6359-denniz";
+ 		model = "mt6893_mt6359_denniz";
+ 		mediatek,platform = <&afe>;
++		pinctrl-names = "aud_clk_mosi_off", "aud_clk_mosi_on",
++				"aud_dat_mosi_off", "aud_dat_mosi_on",
++				"aud_dat_miso_off", "aud_dat_miso_on";
++		pinctrl-0 = <&aud_clk_mosi_off>;
++		pinctrl-1 = <&aud_clk_mosi_on>;
++		pinctrl-2 = <&aud_dat_mosi_off>;
++		pinctrl-3 = <&aud_dat_mosi_on>;
++		pinctrl-4 = <&aud_dat_miso_off>;
++		pinctrl-5 = <&aud_dat_miso_on>;
+ 	};
+ };
+ 
+--- a/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
++++ b/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
+@@ -3,22 +3,35 @@
+  * mt6893-mt6359-denniz.c -- OnePlus Nord 2 5G (denniz) MT6359 codec card.
+  *
+  * Minimal card for the PMIC codec only.  The MT6359 is reached through the
+- * MT6893 AFE ADDA/MTKAIF interface.  No PCM front ends, DAPM routes, jack,
+- * I2S links or TFA9874 amplifiers are attached, and this driver performs no
+- * codec register accesses itself.  The card exists to bind the MT6893 AFE
+- * and the MT6359 codec and to expose the card for enumeration only.
++ * MT6893 AFE ADDA/MTKAIF interface.  One playback and one capture front end
++ * are exposed as user PCMs (AFE DL1/UL1).  No output DAPM route is attached:
++ * all MT6359 outputs stay off and the TFA9874 amplifiers are never touched.
++ * The only machine DAPM route is the AIN0 microphone capture path.
+  */
+ 
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
++#include <sound/pcm_params.h>
+ #include <sound/soc.h>
+ 
++#include "../common/mtk-soc-card.h"
+ #include "../common/mtk-soundcard-driver.h"
++#include "mt8192-afe-gpio.h"
+ 
+ #define DRIVER_NAME	"mt6893_mt6359_denniz"
+ #define CARD_NAME	"mt6893_mt6359_denniz"
+ 
++SND_SOC_DAILINK_DEFS(playback1,
++		     DAILINK_COMP_ARRAY(COMP_CPU("DL1")),
++		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
++		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
++SND_SOC_DAILINK_DEFS(capture1,
++		     DAILINK_COMP_ARRAY(COMP_CPU("UL1")),
++		     DAILINK_COMP_ARRAY(COMP_DUMMY()),
++		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
+ SND_SOC_DAILINK_DEFS(primary_codec,
+ 		     DAILINK_COMP_ARRAY(COMP_CPU("ADDA")),
+ 		     DAILINK_COMP_ARRAY(COMP_CODEC("mt6359-sound",
+@@ -26,7 +39,27 @@
+ 		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
+ 
+ static struct snd_soc_dai_link mt6893_mt6359_denniz_dai_links[] = {
+-	/* Back-end only: no user PCM device is created for this card yet. */
++	{
++		.name = "Playback_1",
++		.stream_name = "Playback_1",
++		.trigger = { SND_SOC_DPCM_TRIGGER_PRE,
++			     SND_SOC_DPCM_TRIGGER_PRE },
++		.dynamic = 1,
++		.playback_only = 1,
++		.ops = &mtk_soundcard_common_playback_ops,
++		SND_SOC_DAILINK_REG(playback1),
++	},
++	{
++		.name = "Capture_1",
++		.stream_name = "Capture_1",
++		.trigger = { SND_SOC_DPCM_TRIGGER_PRE,
++			     SND_SOC_DPCM_TRIGGER_PRE },
++		.dynamic = 1,
++		.capture_only = 1,
++		.ops = &mtk_soundcard_common_capture_ops,
++		SND_SOC_DAILINK_REG(capture1),
++	},
++	/* Back end: AFE ADDA/MTKAIF to MT6359 AIF1. */
+ 	{
+ 		.name = "Primary Codec",
+ 		.no_pcm = 1,
+@@ -35,25 +68,75 @@
+ 	},
+ };
+ 
++static const struct snd_soc_dapm_widget mt6893_mt6359_denniz_widgets[] = {
++	SND_SOC_DAPM_MIC("Built-In Mic", NULL),
++};
++
++static const struct snd_soc_dapm_route mt6893_mt6359_denniz_routes[] = {
++	/*
++	 * Capture only: AIN0 -> PGA_L -> ADC_L -> UL1.  There are deliberately
++	 * no routes to Receiver, Headphone, LINEOUT, I2S3 or any speaker amp.
++	 */
++	{ "AIN0", NULL, "Built-In Mic" },
++};
++
+ static struct snd_soc_card mt6893_mt6359_denniz_card = {
+ 	.name = CARD_NAME,
+ 	.driver_name = DRIVER_NAME,
+ 	.owner = THIS_MODULE,
+ 	.dai_link = mt6893_mt6359_denniz_dai_links,
+ 	.num_links = ARRAY_SIZE(mt6893_mt6359_denniz_dai_links),
++	.dapm_widgets = mt6893_mt6359_denniz_widgets,
++	.num_dapm_widgets = ARRAY_SIZE(mt6893_mt6359_denniz_widgets),
++	.dapm_routes = mt6893_mt6359_denniz_routes,
++	.num_dapm_routes = ARRAY_SIZE(mt6893_mt6359_denniz_routes),
+ };
+ 
+ static int mt6893_mt6359_denniz_soc_probe(struct mtk_soc_card_data *soc_card_data,
+ 					  bool legacy)
+ {
+-	return 0;
++	struct snd_soc_card *card = soc_card_data->card_data->card;
++
++	/* Audio interface pinctrl states only; no amplifier GPIO or I2C. */
++	return mt8192_afe_gpio_init(card->dev);
+ }
+ 
++static const unsigned int mt6893_pcm_playback_channels[] = { 1, 2 };
++static const unsigned int mt6893_pcm_playback_rates[] = { 48000 };
++static const unsigned int mt6893_pcm_capture_channels[] = { 1, 2 };
++static const unsigned int mt6893_pcm_capture_rates[] = { 48000 };
++
++static const struct mtk_pcm_constraints_data
++mt6893_pcm_constraints[MTK_CONSTRAINT_CAPTURE + 1] = {
++	[MTK_CONSTRAINT_PLAYBACK] = {
++		.channels = &(const struct snd_pcm_hw_constraint_list) {
++			.list = mt6893_pcm_playback_channels,
++			.count = ARRAY_SIZE(mt6893_pcm_playback_channels),
++		},
++		.rates = &(const struct snd_pcm_hw_constraint_list) {
++			.list = mt6893_pcm_playback_rates,
++			.count = ARRAY_SIZE(mt6893_pcm_playback_rates),
++		},
++	},
++	[MTK_CONSTRAINT_CAPTURE] = {
++		.channels = &(const struct snd_pcm_hw_constraint_list) {
++			.list = mt6893_pcm_capture_channels,
++			.count = ARRAY_SIZE(mt6893_pcm_capture_channels),
++		},
++		.rates = &(const struct snd_pcm_hw_constraint_list) {
++			.list = mt6893_pcm_capture_rates,
++			.count = ARRAY_SIZE(mt6893_pcm_capture_rates),
++		},
++	},
++};
++
+ static const struct mtk_soundcard_pdata mt6893_mt6359_denniz_pdata = {
+ 	.card_name = CARD_NAME,
+ 	.card_data = &(struct mtk_platform_card_data) {
+ 		.card = &mt6893_mt6359_denniz_card,
+ 		.num_jacks = 0,
++		.pcm_constraints = mt6893_pcm_constraints,
++		.num_pcm_constraints = ARRAY_SIZE(mt6893_pcm_constraints),
+ 	},
+ 	.soc_probe = mt6893_mt6359_denniz_soc_probe,
+ };

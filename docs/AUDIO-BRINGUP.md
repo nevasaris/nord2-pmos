@@ -1,10 +1,13 @@
 # Audio bring-up on the OnePlus Nord 2 5G (DN2103, denniz)
 
-Status: **R13 (kernel `7.3.3-r14`) installed on the phone and read-only card
-enumeration run on 2026-12-29; the minimal MT6359 denniz card enumerates with no
-user PCM, no mixer write, no playback and no output routing.** R12 had no sound
-card; R13 adds the card and codec modalias autoload. Next work: user PCM/DAPM
-route, ALSA UCM, then TFA9874 driver plus `tfa98xx.cnt`. This note records the real
+Status: **R14 is built offline only (not installed on the phone): safe user
+`Playback_1`/`Capture_1` PCMs, the AIN0 `Built-In Mic` capture route and a minimal
+ALSA UCM config are added under `denniz-audio-pcm.patch` and the mobile package;
+phone state remains R13 (kernel `7.3.3-r14`, mobile `0.1-r3`) with the minimal
+MT6359 denniz card, no user PCM, no mixer write and no output routing.** R12 had
+no sound card; R13 added the card and codec modalias autoload. Next work:
+install and verify R14 offline-built packages under owner approval, then the
+TFA9874 driver plus `tfa98xx.cnt` for speakers. This note records the real
 hardware, what the mainline/fork kernel and packages have, what was changed
 locally, and the supervised phone test results.
 
@@ -136,20 +139,125 @@ the compatible and codec DAI strings. `make test` passes. Not done: `make verify
 QEMU, package build or any phone contact. `make verify` remains required before a
 phone test because the kernel/DTB changed.
 
-### Next steps after this commit (not implemented)
+### R14: safe user PCM, AIN0 microphone capture route and UCM (built offline, not installed)
 
-1. A denniz machine card for MT6893 AFE + MT6359 (reuse the mainline
-   `mt8192-mt6359` card patterns / `mtk-soundcard` helpers; capture first, then
-   headphone output). Keep I2S3/TFA9874 out of that card.
-2. ALSA UCM in the mobile package once a card exists (device names from
-   `audio_policy_configuration.xml`: Speaker, Earpiece, Built-In Mic, Built-In Back Mic).
-3. TFA9874 speakers/earpiece: obtain the handset's own `tfa98xx.cnt` container
+`denniz-audio-pcm.patch` (linux package `pkgrel=15`) extends the existing denniz
+machine driver and board DTS; `oneplus-denniz-mobile` `pkgrel=4` adds the UCM
+files and `alsa-ucm-conf` dependency. Phone not touched; card name stays
+`mt6893_mt6359_denniz` with ALSA driver short name `mt6893_mt6359_d`.
+
+**PCM design.** The machine driver keeps the one back end `Primary Codec`
+(`ADDA` → `mt6359-sound`/`mt6359-snd-codec-aif1`) and adds two DPCM front ends:
+`Playback_1` on AFE `DL1` and `Capture_1` on AFE `UL1` (both with the dummy FE
+codec and `mtk_soundcard_common_{playback,capture}_ops`, `dynamic = 1`). PCM
+constraints are 48 kHz and 1–2 channels; formats come from the existing AFE and
+MT6359 DAI drivers (`S16_LE`/`S24_LE`/`S32_LE`). No extra back end, codec or
+sample-rate matrix is added. `soc_probe` calls `mt8192_afe_gpio_init()` and the
+sound node gains only the six SoC-to-PMIC audio interface pinctrl states
+(`aud_clk_mosi_off/on`, `aud_dat_mosi_off/on`, `aud_dat_miso_off/on`). No
+amplifier GPIO, I2C write, TFA9874/FSA4480 node or I2S3 link is enabled.
+
+**Safe DAPM routes.** The only machine DAPM route is capture-only:
+`SND_SOC_DAPM_MIC("Built-In Mic")` → `AIN0` (`{ "AIN0", NULL, "Built-In Mic" }`),
+which uses MT6359 micbias0 (mainline event sets 1.9 V) and `PGA_L`/`ADC_L`.
+There are deliberately **no** machine routes to `Receiver`, `Headphone`,
+`LINEOUT`, `I2S3` or any speaker amp, and no output pin switches. The earpiece
+and bottom loudspeaker are both driven by the two TFA9874 amplifiers on I2S3
+(section 1), so the MT6359 internal receiver is not a safe wired earpiece path;
+earpiece/downlink stays silent until the TFA9874 driver and container exist.
+`Playback_1` is therefore a **mute-only** PCM: AFE `DL1` reaches the MT6359
+digital AIF1 only when UCM enables the AFE matrix, and the codec's HP/RCV/LOL
+muxes remain `Open`, so no analogue DAC/output buffer is routed; no MTKAIF calibration or protocol override is performed (both sides use the default
+protocol 1); this is left for a measured step.
+
+**ALSA UCM.** Installed by the mobile package as
+`/usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/mt6893_mt6359_denniz.conf` with the
+verb file at `/usr/share/alsa/ucm2/OnePlus/Denniz/HiFi.conf`. The directory uses
+the ALSA driver short name `mt6893_mt6359_d` (the 15-character truncation of
+`mt6893_mt6359_denniz`) and the file uses the stable card long name. Verb `HiFi`
+keeps `HP Mux`, `RCV Mux` and `LOL Mux` at `Open`; device `Mute Playback`
+(`hw:${CardId},0`) enables only `ADDA_DL_CH1 DL1_CH1` and
+`ADDA_DL_CH2 DL1_CH2`; device `Mic` (`hw:${CardId},1`, 1 channel) enables
+`UL1_CH1 ADDA_UL_CH1`, `ADDA_UL_Mux MTKAIF`, `MISO0_MUX UL1_CH1`,
+`AIF Out Mux Normal Path`, `UL_SRC_MUX AMIC`, `PGA_L_Mux AIN0` and
+`ADC_L_Mux Left Preamplifier`. No UCM sequence selects `Audio Playback`,
+`Voice Playback` or any `Speaker`/`Earpiece` route.
+
+**Offline checks (build-host.example.invalid, 2026-12-29).** Built in the new directory
+`~/nord2-work/audio-pcm-build` reusing the existing `~/nord2-work/audio-card-build/linux`
+tree and cross toolchain (no tree copy); the temporary tree edits were restored
+and the build directory cleaned afterwards. The patch applies after
+`denniz-audio-card.patch`; `mt6893-mt6359-denniz.o` and the denniz DTB compile
+with no error and no new DT warning from the sound node; the decompiled DTB
+sound node has the six pinctrl states with phandles `0xc7`–`0xcc` and the
+unchanged compatible/model/platform. The object contains `Playback_1`,
+`Capture_1`, `Built-In Mic` and `mt6359-snd-codec-aif1`. `make test` passes.
+UCM files are checked structurally; `alsaucm` on build-host.example.invalid could not open a card to
+prove the config on hardware. Not done: `make verify`, QEMU, package build,
+install, flash or any phone contact. `make verify` and a QEMU package
+upgrade/boot check remain required before the phone because kernel/DTB and the
+mobile package changed.
+
+**What is safe vs still silent.** Safe to try first under supervision: opening
+the mute-only playback PCM (no sound expected) and the AIN0 microphone capture
+path (short recording, expect some signal or noise). Still silent: speakers,
+earpiece, headphone/lineout, USB-C analog headset; no TFA9874 driver,
+`tfa98xx.cnt`, I2S3, amplifier GPIO or I2C access. `Mute Playback` must never
+produce audible sound; any sound, pop, buzz, heat or I2C/asoc error is a stop.
+
+**Supervised phone test plan (only after separate owner OK for install and
+test; R14 is not installed).** Preconditions: owner present, phone out of case
+on a non-flammable surface, cool start below 40 °C SoC and 35 °C battery, R13
+rollback packages/recovery retained. **Stop limits: any SoC zone ≥ 60 °C or
+battery ≥ 42 °C**, +10 °C from start, >5 °C/s rise, unreadable/frozen sensor,
+SSH loss over 15 s, any kernel warning/oops, any I2C/PMIC/codec/ASoC error, log
+flood, unexpected reset, swelling, smell or unusual heat. On any stop: do not
+write, unplug USB first, use the established recovery route; never a plain
+`reboot`.
+
+1. **Read-only pass** after an owner-approved image (kernel `7.3.3-r15`,
+   mobile `0.1-r4`): `cat /proc/asound/cards` (same `mt6893_mt6359_denniz` /
+   `mt6893_mt6359_d`), `cat /proc/asound/pcm` and `aplay -l`/`arecord -l`
+   (expect playback `hw:0,0` and capture `hw:0,1`), DT `sound` pinctrl-names,
+   i2c8 still `disabled`, `lsmod`, dmesg (no error), `amixer -c 0 contents`
+   (read-only; HP/RCV/LO muxes Open), thermal zones, and listen for complete
+   silence. Do not write mixer controls, do not play audio; stop if any control
+   or node differs.
+2. **Tiny test** only with a separate explicit OK: keep `denniz-ui` and thermal
+   status open, no USB role change. First test the mute-only PCM with a quiet
+   1 s, 48 kHz 2-channel tone or silence via `hw:0,0` (or UCM `Mute Playback`)
+   and confirm **no sound at all** from either speaker/earpiece; any sound is a
+   stop and rollback. Only if that is silent and temperatures are flat, test
+   the UCM `Mic` capture path with one 3 s `arecord -D hw:0,1 -f S16_LE -r 48000
+   -c 1` recording to a temp file, inspect/record level on the phone without
+   routing to speakers, and stop on noise-with-heat or any error. Never select
+   `HP Mux`/`RCV Mux`/`LOL Mux` playback or any `Speaker`/`Earpiece` device;
+   no `tfa98xx` or `i2c8` access, no module forcing. Total audible-risk test
+   ≤10 s; rollback if limits are crossed.
+
+**Still unproven risks.** The exact AIN0-to-main-mic/back-mic wiring, micbias voltage
+(mainline `MIC_BIAS_0` event sets 1.9 V, while the vendor DT asks 2500 mV),
+`mic-type-0/1/2` defaults (`IDLE`) and PGA/ADC gain are not measured; the back
+mic (AIN2/AIN3, micbias2) is not routed. No MTKAIF calibration or protocol 2
+setup is done, so capture may be silent, noisy or phase-wrong even if DAPM
+powers the path. UCM control names and the 15-character card driver path are
+checked offline only and could differ at runtime. `Playback_1` is intended to
+stay mute, but DAPM may power MT6359/AFE digital blocks and clock supplies on
+first open, so the first phone test is read-only first and silence must be
+listened for. No QEMU or hardware test has run for this change; `make verify`
+remains required for the phone kernel/DTB.
+
+### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
+
+1. TFA9874 speakers/earpiece: obtain the handset's own `tfa98xx.cnt` container
    (owner-approved, read-only) and port the vendor NXP driver or find upstream
    support. This is the only path to internal playback; do not guess register values.
    The copied `camera_main_two@37` node on i2c8 is removed in this change, offline,
    because the real TFA9874 left amplifier is also at 0x37 (vendor overlay `:23-31`);
    i2c8 stays disabled and no amplifier node is added.
-4. USB-C analog headset via FSA4480 only after Type-C/analog-audio support exists.
+2. MT6359 microphone work beyond the R14 safe AIN0 path: verify micbias/mic-type,
+   back mic AIN2/AIN3, gains and MTKAIF protocol/calibration.
+3. USB-C analog headset via FSA4480 only after Type-C/analog-audio support exists.
 
 ## 5. Supervised phone test plan (read-only first)
 
@@ -204,16 +312,16 @@ amixer -c 0 sget '...'
 For this first step there is no card, so mixer enumeration is expected to fail with
 "No such device". Do not force a card or write controls.
 
-### Step 3 — future playback/microphone test (after a machine driver exists)
+### Step 3 — future playback/microphone test (superseded for R14)
 
-Only with separate owner OK. Start with the lowest mixer volume, a quiet 440 Hz tone
-or speech for at most 10 s, and `denniz-ui`/thermal status open. **What to listen for:**
-a clear tone from the bottom loudspeaker and (when selected) the top earpiece; no
-thump, click, crackle, buzz, rattle or silence-with-heat. Stop immediately on any
-unexpected sound or smell. For microphone capture, record 3 s with `arecord` to a
-temp file, play it back, and check speech is clear with no hum or echo; stop on noise
-or thermal rise. Do not test TFA9874 speakers until the vendor container and driver
-are in place and the owner approves a low-volume trial.
+R14 uses the supervised plan in the R14 section above: the only playback PCM is
+mute-only (no output routed) and the first tiny test must be silent; speakers stay
+unrouted. Do not expect a tone from the loudspeaker or earpiece until the TFA9874
+driver and container exist. Only with separate owner OK, keep the session ≤10 s,
+`denniz-ui`/thermal status open, and stop immediately on any unexpected sound,
+smell, thermal rise or error. For microphone capture, record 3 s with `arecord` to
+a temp file, inspect the level on the phone without speaker routing, and stop on
+noise-with-heat or errors.
 
 ### Result of the R13 read-only card enumeration, 2026-12-29
 
