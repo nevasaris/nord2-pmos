@@ -16,6 +16,12 @@ plus the pending v3 TFA9873/TFA9874 support (`denniz-audio-amp` patch, linux
 speaker route; the proprietary `tfa98xx.cnt` container is still required and
 not yet in the package (a read-only copy from the phone is now staged locally,
 see R16a), so the speakers stay silent and unproven.**
+**R17 (offline only, 2026-12-29) adds the AFE I2S3 DAI link to the two TFA9874s
+(`denniz-audio-speaker` patch, linux `pkgrel=18`), the `Speaker` UCM verb/device
+on the mobile package (`pkgrel=5`), and an optional private firmware package
+recipe for `/usr/lib/firmware/tfa98xx.cnt`; the speaker route is off by default,
+`Mute Playback`/`Mic` stay intact without the container, and the small audible
+tone test still needs a separately approved phone run and the optional APK.**
 This note records the real hardware, what the mainline/fork kernel and packages
 have, what was changed locally, and the supervised phone test results.
 
@@ -632,6 +638,151 @@ Next step (separate change/approval): stage the container in the private
 then add the I2S3 DAI link and UCM `Speaker` path per the R16 plan. Still
 unproven: both amplifiers binding and parsing this exact container on hardware,
 and the container's boost/protection limits for this board.
+
+### R17: I2S3 speaker DAI link, optional private container package and Speaker UCM verb (offline only, 2026-12-29)
+
+`denniz-audio-speaker.patch` (linux package `pkgrel=18`, applied after
+`denniz-audio-amp.patch`) completes the offline wiring for a minimal audible
+speaker test; `oneplus-denniz-mobile` `pkgrel=5` installs the new
+`/usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf`. **Phone not touched**: no
+install, flash, push, reboot or full image build.
+
+**I2S3 DAI link and DT.** The denniz machine driver gains a playback-only back
+end `I2S3 Speaker`: CPU DAI `I2S3`, codecs `tfa9865.8-0034` and
+`tfa9865.8-0037` (DAI `tfa9873-hifi`), `SND_SOC_DAIFMT_I2S | NB_NF | CBC_CFC`
+(AFE supplies clocks), and a `be_hw_params_fixup` forcing 48 kHz, 2 channels and
+`S32_LE` (32-bit slots) as the TFA9874 and the vendor `mt6885-mt6359` fixup
+require. The standard MT8192/MT6893 AFE `I2S3` DAI is used; there is no ETDM
+TDM extension on this SoC and no guess at register-level TDM setup (the
+container holds those fields). The two TFA9874 DT nodes get distinct
+`sound-name-prefix` (`Speaker Right` on 0x34, `Speaker Left` on 0x37) so their
+DAPM widgets are unique. The `sound` node adds only the existing
+vendor-proven `aud_gpio_i2s3_off`/`aud_gpio_i2s3_on` pinctrl states (GPIO 32/33/35, already
+defined in the board pinctrl node with the vendor pinmux values); the AFE node
+already owns `top_i2s3_m_sel` and `MT8192_I2S3_MCK` in its clock list, so no
+clock is added. `SND_SOC_MT6893_MT6359_DENNIZ` also `select SND_SOC_TFA9865`.
+
+**Default-off speaker routing and missing-container safety.** The machine card
+adds a `Speakers` DAPM pin with `SOC_DAPM_PIN_SWITCH("Speakers")` (default off)
+and routes it from `Speaker Right OUT` and `Speaker Left OUT`; all MT6359
+analogue outputs stay `Open`. Speaker playback is wired only when the UCM
+`Speaker` verb/device sets `I2S3_CH1 DL1_CH1`, `I2S3_CH2 DL1_CH2` and
+`Speakers Switch`; the default `HiFi` verb, `Mute Playback` and `Mic` are
+unchanged. Because the two TFA codecs are now part of the card, the codec
+component must register even when the optional container is absent: the local
+patch makes `tfa9873_init()` return success with `container_loaded = false`
+after the existing reset/revision read (warning instead of probe failure),
+refuses DAPM power-up (`-ENODEV` in `tfa9873_power_up`) and makes
+`tfa9865_update_ampe()` a no-op, so no register is written and the amplifier
+stays in POR power-down; the card still binds and `Mute Playback`/`Mic` work
+without the container. With a valid container the driver behavior is unchanged
+(container parsed, `PWDN` cleared at probe, `AMPE` only on DAPM power-up +
+unmute).
+
+**Optional private container package.** The binary is not committed. A separate
+optional recipe `device/testing/firmware-oneplus-denniz-tfa-private/APKBUILD`
+(not in the pipeline `PACKAGES` list and not a dependency of device/mobile,
+so the normal repository build still works without the file) lists
+`tfa98xx.cnt` with sha512
+`LOCAL-ARTIFACT-DIGEST`
+and installs it root-only (`0600`) as `/usr/lib/firmware/tfa98xx.cnt`
+(`/lib/firmware/tfa98xx.cnt` on the usrmerged rootfs, which is what
+`request_firmware("tfa98xx.cnt")` opens; the mainline driver does not look in
+`/odm/firmware`). The staged copy from R16a stays only in the private build
+area on the build host (not in the repo or any snapshot). Build it separately
+on build-host.example.invalid with `pmbootstrap ... build --force firmware-oneplus-denniz-tfa-private`
+using a private pmaports copy containing the APKBUILD and `tfa98xx.cnt`, then
+install the APK only for the approved phone test; the existing
+`firmware-oneplus-denniz-private` package (Wi-Fi/BT) is unchanged.
+
+**UCM Speaker verb/device.** The card config adds `SectionUseCase."Speaker"`
+pointing at `Speaker.conf`. `SectionVerb` keeps `HP Mux`/`RCV Mux`/`LOL Mux`
+`Open`; `SectionDevice."Speaker"` enables `I2S3_CH1 DL1_CH1`,
+`I2S3_CH2 DL1_CH2` and `Speakers Switch`, uses `PlaybackPCM "hw:${CardId},0"`,
+2 channels, and disables the pin switch and both mixers in
+`DisableSequence`. The verb is never selected by the default `HiFi` verb, so
+the speakers remain unrouted and the amplifier off at boot and by default.
+
+**Offline checks (build-host.example.invalid, 2026-12-29, reused `~/nord2-work/tfa-research-build/tree`
+and `out`).** All patches through `denniz-audio-speaker.patch` apply cleanly;
+`olddefconfig`, `mt6893-mt6359-denniz.o`, `tfa9865.o` and
+`mediatek/mt6893-oneplus-denniz.dtb` compile with exit 0 and the same 59
+pre-existing DT warnings (no new warning). The machine object contains
+`I2S3 Speaker`, `tfa9865.8-0034`/`-0037`, `tfa9873-hifi`, `Speaker Right OUT`,
+`Speaker Left OUT` and `Speakers Switch`; the codec object contains the
+`amplifier disabled` messages; the decompiled DTB has the two extra `sound`
+pinctrl names `aud_gpio_i2s3_off`/`aud_gpio_i2s3_on` (phandles `0xdb`/`0xdc`) and the
+`sound-name-prefix` properties on `tfa9874@34`/`@37`. The optional
+firmware recipe was parsed and its checksum checked against the staged file;
+it was not built on build-host.example.invalid and no package was installed. `make test` passes
+with the new offline checks. Not done: full kernel/Image build, package build,
+`make verify`, QEMU, or any phone contact. `make verify` and a QEMU
+package-upgrade/boot check remain required before the phone because kernel
+module, DTB, mobile package contents and the optional firmware package changed
+(AGENTS.md).
+
+**Minimal supervised tiny-tone phone test plan (requires separate owner OK;
+phone not touched in this change).** Preconditions: owner present, phone out of
+its case on a non-flammable surface, cool start below 40 °C SoC and 35 °C
+battery; rollback R14 packages (`linux-oneplus-denniz=7.3.3-r15`, mobile
+`0.1-r4`) and R14 recovery image (`r14-boot.img` `801ae24f…`) retained; the
+optional `firmware-oneplus-denniz-tfa-private` APK installed and
+`/lib/firmware/tfa98xx.cnt` present mode 600. **Stop limits: any SoC zone
+≥ 60 °C or battery ≥ 42 °C**, +10 °C from start, >5 °C/s rise,
+unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel
+warning/oops, any I2C/PMIC/codec/ASoC error, log flood, unexpected reset,
+swelling, smell, unusual heat, or any display flicker/touch loss. On any stop:
+do not write, unplug USB first, use the established recovery route; never a
+plain `reboot`.
+
+1. **Read-only pass** after an owner-approved R17 image (kernel
+   `7.3.3-r18`, mobile `0.1-r5`, optional firmware APK installed): keep
+   `denniz-ui` and thermal status open. Check `cat /proc/asound/cards`,
+   `cat /proc/asound/pcm`, `aplay -l`, `lsmod | grep -E 'tfa|mt6893|mt6359'`,
+   `dmesg | grep -iE 'tfa|i2s3|speaker|asoc|snd'`; expect both `tfa9865`
+   addresses bound (8-0034/8-0037) and no error, `amixer -c 0 contents`
+   (read-only) showing `Speakers Switch` off, `I2S3_CH1 DL1_CH1` off,
+   `I2S3_CH2 DL1_CH2` off and `HP Mux`/`RCV Mux`/`LOL Mux` `Open`, and DT
+   `i2c8`/`tfa9874` nodes with `sound-name-prefix`, `sound` pinctrl-names with
+   `aud_gpio_i2s3_off/on`. Listen for complete silence; no writes/playback in
+   this pass. Stop if any node, control or error differs.
+2. **Tiny tone** only with a separate explicit OK: on the PC generate a
+   0.25 s, 48 kHz, stereo S16_LE 440 Hz tone at about -34 dBFS peak with 5 ms
+   fades (12000 frames, peak 655, sha256
+   `2a2479afa6048532f473e8bfd0076aa94eb0948414647c3e368b86bf0bee1f31`), copy
+   it to `/tmp/nord2-example-21.raw` on the phone (never into the repo) and verify
+   `sha256sum` on both. Keep `denniz-ui`
+   and thermal status open. Enable the speaker verb/device in a batch (same
+   UCM process caveat as R14), e.g.
+   `printf 'set _verb Speaker\nset _enadev Speaker\n' | alsaucm -b -c mt6893_mt6359_d`,
+   confirm with read-only `amixer -c 0 contents` that only
+   `I2S3_CH1 DL1_CH1`, `I2S3_CH2 DL1_CH2` and `Speakers Switch` changed and
+   all MT6359 outputs remain `Open`. Play exactly one burst:
+   `timeout 2 aplay -D hw:0,0 -t raw -f S16_LE -r 48000 -c 2 /tmp/nord2-example-21.raw`.
+   Listen from 20 cm for a quiet 440 Hz tone; any pop, click, buzz, rattle,
+   hiss, DC thump, unusual voice-coil travel, error or >10 °C rise is a stop.
+   Total audible-risk time ≤5 s per attempt and ≤10 s per session; re-check
+   temperatures, `dmesg`, display and touch (`denniz-ui status`, tap/slide
+   check) immediately after the burst.
+3. **Restore** explicitly (do not rely on `_disdev` in a new process):
+   `amixer -c 0 cset name='Speakers Switch' 0`;
+   `amixer -c 0 cset name='I2S3_CH1 DL1_CH1' 0`;
+   `amixer -c 0 cset name='I2S3_CH2 DL1_CH2' 0`;
+   `amixer -c 0 cset name='HP Mux' Open`; `RCV Mux`; `LOL Mux`; confirm no
+   dmesg error, `Speakers Switch`/`I2S3_CH*` off, `HP/RCV/LOL` `Open`, and
+   display/touch/temperatures normal; then only close the session. If anything
+   is wrong, disconnect USB, do not write, and roll back via the retained
+   package set and recovery image; never a plain `reboot`.
+
+**What remains unproven / risks.** Both TFA9874 chips responding at 0x34/0x37
+after reset, the container's boost/current/temperature limits protecting these
+speakers (the driver has no host-DSP protection), the per-address TDM slot
+selection from the container matching the I2S3 stereo slots, the UCM control
+names on hardware, and that GPIO 148 (legacy `lcd_bias_enn0_gpio` overlap)
+does not disturb the display. A wrong/corrupt/other-board container could set
+wrong protection limits; the optional APK was not built or installed; `make
+verify`, QEMU and the full kernel/package build were not run. Speakers remain
+silent and unrouted by default until the supervised test passes.
 
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 

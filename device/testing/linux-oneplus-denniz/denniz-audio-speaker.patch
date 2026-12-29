@@ -1,0 +1,239 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3412,13 +3412,16 @@
+ 		mediatek,platform = <&afe>;
+ 		pinctrl-names = "aud_clk_mosi_off", "aud_clk_mosi_on",
+ 				"aud_dat_mosi_off", "aud_dat_mosi_on",
+-				"aud_dat_miso_off", "aud_dat_miso_on";
++				"aud_dat_miso_off", "aud_dat_miso_on",
++				"aud_gpio_i2s3_off", "aud_gpio_i2s3_on";
+ 		pinctrl-0 = <&aud_clk_mosi_off>;
+ 		pinctrl-1 = <&aud_clk_mosi_on>;
+ 		pinctrl-2 = <&aud_dat_mosi_off>;
+ 		pinctrl-3 = <&aud_dat_mosi_on>;
+ 		pinctrl-4 = <&aud_dat_miso_off>;
+ 		pinctrl-5 = <&aud_dat_miso_on>;
++		pinctrl-6 = <&aud_gpio_i2s3_off>;
++		pinctrl-7 = <&aud_gpio_i2s3_on>;
+ 	};
+ };
+ 
+@@ -3428,15 +3431,16 @@
+ 	/*
+ 	 * Two NXP TFA9874 speaker amplifiers on AFE I2S3.  The driver is the
+ 	 * upstream tfa9865 driver with the TFA9874 support from the v3
+-	 * ASoC: mediatek: Add MT6983 audio series.  No I2S3 DAI link or output
+-	 * DAPM route reaches these codecs yet; their board settings, boost and
+-	 * protection limits come from the proprietary tfa98xx.cnt container and
+-	 * the amplifier stays off without it.
++	 * ASoC: mediatek: Add MT6983 audio series.  The board settings, boost
++	 * and protection limits come from the proprietary tfa98xx.cnt container;
++	 * without it the amplifier refuses to power up.  The sound-name-prefix
++	 * keeps the DAPM widget names distinct for the two codecs.
+ 	 */
+ 	tfa9874@34 {
+ 		compatible = "nxp,tfa9874";
+ 		reg = <0x34>;
+ 		reset-gpios = <&pio 111 0>;	/* active high, right/bottom amp */
++		sound-name-prefix = "Speaker Right";
+ 		#sound-dai-cells = <0>;
+ 	};
+ 
+@@ -3444,6 +3448,7 @@
+ 		compatible = "nxp,tfa9874";
+ 		reg = <0x37>;
+ 		reset-gpios = <&pio 148 0>;	/* active high, left/top amp */
++		sound-name-prefix = "Speaker Left";
+ 		#sound-dai-cells = <0>;
+ 	};
+ };
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -314,11 +314,13 @@
+ 	tristate "ASoC Audio driver for MT6893 with MT6359 codec (OnePlus Nord 2 5G)"
+ 	depends on SND_SOC_MT8192 && MTK_PMIC_WRAP
+ 	select SND_SOC_MT6359
++	select SND_SOC_TFA9865
+ 	help
+ 	  This adds a minimal ASoC machine driver for the OnePlus Nord 2 5G
+ 	  (denniz), binding the MT6893 AFE ADDA/MTKAIF link to the MT6359 PMIC
+-	  codec.  It attaches no amplifiers, I2S links or DAPM routes yet.
+-	  Select Y if you have such device.
++	  codec and the AFE I2S3 link to the two TFA9874 speaker amplifiers.
++	  The speaker path is off by default and needs the optional private
++	  tfa98xx.cnt container.  Select Y if you have such device.
+ 	  If unsure select "N".
+ 
+ config SND_SOC_MT8192_MT6359_RT1015_RT5682
+--- a/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
++++ b/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
+@@ -2,11 +2,14 @@
+ /*
+  * mt6893-mt6359-denniz.c -- OnePlus Nord 2 5G (denniz) MT6359 codec card.
+  *
+- * Minimal card for the PMIC codec only.  The MT6359 is reached through the
+- * MT6893 AFE ADDA/MTKAIF interface.  One playback and one capture front end
+- * are exposed as user PCMs (AFE DL1/UL1).  No output DAPM route is attached:
+- * all MT6359 outputs stay off and the TFA9874 amplifiers are never touched.
+- * The only machine DAPM route is the AIN0 microphone capture path.
++ * The MT6359 is reached through the MT6893 AFE ADDA/MTKAIF interface.  One
++ * playback and one capture front end are exposed as user PCMs (AFE DL1/UL1).
++ * All MT6359 analogue outputs stay off: the only capture machine route is the
++ * AIN0 microphone path.  A second back end connects AFE I2S3 to the two
++ * TFA9874 speaker amplifiers on i2c8; its DL1 -> I2S3 mixer switches and the
++ * Speakers pin switch are off by default and are enabled only by the Speaker
++ * UCM verb.  Without the tfa98xx.cnt container the amplifier refuses to power
++ * up and the card itself still binds.
+  *
+  * The BE init selects MTKAIF protocol 2 and runs the MT6359 MISO phase
+  * calibration once when the card is bound, as every upstream and vendor
+@@ -49,8 +52,34 @@
+ 						   "mt6359-snd-codec-aif1")),
+ 		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
+ 
++SND_SOC_DAILINK_DEFS(speaker,
++		     DAILINK_COMP_ARRAY(COMP_CPU("I2S3")),
++		     DAILINK_COMP_ARRAY(COMP_CODEC("tfa9865.8-0034",
++						   "tfa9873-hifi"),
++					COMP_CODEC("tfa9865.8-0037",
++						   "tfa9873-hifi")),
++		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
+ static int mt6893_mt6359_denniz_init(struct snd_soc_pcm_runtime *rtd);
+ 
++/*
++ * The TFA9874 amplifiers expect 32-bit slots at 48 kHz; the stereo pair
++ * occupies both slots of the standard I2S3 link.
++ */
++static int mt6893_speaker_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
++					  struct snd_pcm_hw_params *params)
++{
++	hw_param_interval(params, SNDRV_PCM_HW_PARAM_RATE)->min = 48000;
++	hw_param_interval(params, SNDRV_PCM_HW_PARAM_RATE)->max = 48000;
++	hw_param_interval(params, SNDRV_PCM_HW_PARAM_CHANNELS)->min = 2;
++	hw_param_interval(params, SNDRV_PCM_HW_PARAM_CHANNELS)->max = 2;
++	snd_mask_reset_range(hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT),
++			     0, SNDRV_PCM_FORMAT_LAST);
++	params_set_format(params, SNDRV_PCM_FORMAT_S32_LE);
++
++	return 0;
++}
++
+ static struct snd_soc_dai_link mt6893_mt6359_denniz_dai_links[] = {
+ 	{
+ 		.name = "Playback_1",
+@@ -80,18 +109,37 @@
+ 		.init = mt6893_mt6359_denniz_init,
+ 		SND_SOC_DAILINK_REG(primary_codec),
+ 	},
++	/* Back end: AFE I2S3 to the two TFA9874 speaker amplifiers on i2c8. */
++	{
++		.name = "I2S3 Speaker",
++		.no_pcm = 1,
++		.playback_only = 1,
++		.ignore_suspend = 1,
++		.dai_fmt = SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |
++			   SND_SOC_DAIFMT_CBC_CFC,
++		.be_hw_params_fixup = mt6893_speaker_hw_params_fixup,
++		SND_SOC_DAILINK_REG(speaker),
++	},
+ };
+ 
+ static const struct snd_soc_dapm_widget mt6893_mt6359_denniz_widgets[] = {
+ 	SND_SOC_DAPM_MIC("Built-In Mic", NULL),
++	SND_SOC_DAPM_SPK("Speakers", NULL),
++};
++
++static const struct snd_kcontrol_new mt6893_mt6359_denniz_controls[] = {
++	SOC_DAPM_PIN_SWITCH("Speakers"),
+ };
+ 
+ static const struct snd_soc_dapm_route mt6893_mt6359_denniz_routes[] = {
+ 	/*
+-	 * Capture only: AIN0 -> PGA_L -> ADC_L -> UL1.  There are deliberately
+-	 * no routes to Receiver, Headphone, LINEOUT, I2S3 or any speaker amp.
++	 * Capture only: AIN0 -> PGA_L -> ADC_L -> UL1.  No route reaches the
++	 * MT6359 Receiver, Headphone or LINEOUT pins.  The speaker route goes
++	 * to the two TFA9874 outputs; the Speakers switch is off by default.
+ 	 */
+ 	{ "AIN0", NULL, "Built-In Mic" },
++	{ "Speakers", NULL, "Speaker Right OUT" },
++	{ "Speakers", NULL, "Speaker Left OUT" },
+ };
+ 
+ static struct snd_soc_card mt6893_mt6359_denniz_card = {
+@@ -100,6 +148,8 @@
+ 	.owner = THIS_MODULE,
+ 	.dai_link = mt6893_mt6359_denniz_dai_links,
+ 	.num_links = ARRAY_SIZE(mt6893_mt6359_denniz_dai_links),
++	.controls = mt6893_mt6359_denniz_controls,
++	.num_controls = ARRAY_SIZE(mt6893_mt6359_denniz_controls),
+ 	.dapm_widgets = mt6893_mt6359_denniz_widgets,
+ 	.num_dapm_widgets = ARRAY_SIZE(mt6893_mt6359_denniz_widgets),
+ 	.dapm_routes = mt6893_mt6359_denniz_routes,
+--- a/sound/soc/codecs/tfa9865.c
++++ b/sound/soc/codecs/tfa9865.c
+@@ -86,6 +86,8 @@
+ 	struct mutex lock;
+ 	bool powered;
+ 	bool unmuted;
++	/* False when no container was loaded: the component binds but stays off */
++	bool container_loaded;
+ 
+ 	/* TFA9873 and TFA9874 settings, written on every power up */
+ 	const struct reg_sequence *opt;
+@@ -112,7 +114,12 @@
+  */
+ static int tfa9865_update_ampe(struct tfa9865 *tfa9865)
+ {
+-	bool on = tfa9865->powered && tfa9865->unmuted;
++	bool on;
++
++	if (!tfa9865->container_loaded)
++		return 0;
++
++	on = tfa9865->powered && tfa9865->unmuted;
+ 
+ 	return regmap_update_bits(tfa9865->regmap, TFA9865_SYS_CTRL0,
+ 				  BIT(TFA9865_SYS_CTRL0_AMPE),
+@@ -486,6 +493,10 @@
+ {
+ 	int ret;
+ 
++	/* Without the container there are no board settings or protection */
++	if (!tfa9865->container_loaded)
++		return -ENODEV;
++
+ 	ret = tfa9873_write_opt(tfa9865);
+ 	if (ret)
+ 		return ret;
+@@ -793,18 +804,24 @@
+ 
+ 	device_property_read_string(dev, "firmware-name", &fw_name);
+ 	ret = request_firmware(&fw, fw_name, dev);
+-	if (ret)
+-		return dev_err_probe(dev, ret, "failed to load %s\n", fw_name);
++	if (ret) {
++		dev_warn(dev, "failed to load %s, amplifier disabled\n", fw_name);
++		return 0;
++	}
+ 
+ 	ret = tfa9873_parse_container(tfa9865, dev, fw, i2c->addr, profile);
+ 	release_firmware(fw);
+-	if (ret)
+-		return dev_err_probe(dev, ret, "no settings for %#x in %s\n",
+-				     i2c->addr, fw_name);
++	if (ret) {
++		dev_err(dev, "no settings for %#x in %s, amplifier disabled\n",
++			i2c->addr, fw_name);
++		return 0;
++	}
+ 
+ 	dev_dbg(dev, "revision %#x, %u init and %u '%s' settings\n", val,
+ 		tfa9865->num_cnt_init, tfa9865->num_cnt_prof, profile);
+ 
++	tfa9865->container_loaded = true;
++
+ 	return regmap_set_bits(tfa9865->regmap, TFA9865_SYS_CTRL0,
+ 			       BIT(TFA9865_SYS_CTRL0_PWDN));
+ }

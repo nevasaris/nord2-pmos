@@ -18,13 +18,17 @@ CARD_PATCH = PACKAGE / "denniz-audio-card.patch"
 PCM_PATCH = PACKAGE / "denniz-audio-pcm.patch"
 MIC_PATCH = PACKAGE / "denniz-audio-mic.patch"
 AMP_PATCH = PACKAGE / "denniz-audio-amp.patch"
+SPEAKER_PATCH = PACKAGE / "denniz-audio-speaker.patch"
 MOBILE = REPO / "device/testing/oneplus-denniz-mobile"
 UCM_MAIN = MOBILE / "mt6893_mt6359_denniz.conf"
 UCM_HIFI = MOBILE / "denniz-HiFi.conf"
+UCM_SPEAKER = MOBILE / "denniz-Speaker.conf"
+TFA_PRIVATE = REPO / "device/testing/firmware-oneplus-denniz-tfa-private"
 DTS = "arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts"
 DTSI = "arch/arm64/boot/dts/mediatek/mt6893.dtsi"
 DEFCONFIG = "arch/arm64/configs/denniz_defconfig"
 CODEC = "sound/soc/codecs/mt6359.c"
+TFA_CODEC = "sound/soc/codecs/tfa9865.c"
 KCONFIG = "sound/soc/mediatek/Kconfig"
 MT8192_MAKEFILE = "sound/soc/mediatek/mt8192/Makefile"
 CARD_DRIVER = "sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c"
@@ -78,7 +82,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=17\n", recipe)
+        self.assertIn("pkgrel=18\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -345,20 +349,23 @@ class AudioMicPatchTests(unittest.TestCase):
 class AudioUcmTests(unittest.TestCase):
     def test_mobile_package_installs_ucm_files(self):
         recipe = (MOBILE / "APKBUILD").read_text()
-        self.assertIn("pkgrel=4\n", recipe)
+        self.assertIn("pkgrel=5\n", recipe)
         self.assertIn("\talsa-ucm-conf\n", recipe)
-        for name in (UCM_MAIN.name, UCM_HIFI.name):
+        for name in (UCM_MAIN.name, UCM_HIFI.name, UCM_SPEAKER.name):
             self.assertIn(f"\t{name}\n", recipe)
             self.assertIn(f"{hashlib.sha512((MOBILE / name).read_bytes()).hexdigest()}  {name}\n",
                           recipe)
         self.assertIn('/usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/mt6893_mt6359_denniz.conf',
                       recipe)
         self.assertIn('/usr/share/alsa/ucm2/OnePlus/Denniz/HiFi.conf', recipe)
+        self.assertIn('/usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf', recipe)
 
     def test_ucm_matches_the_stable_card_names(self):
         main = UCM_MAIN.read_text()
         for marker in ("Syntax 4", 'SectionUseCase."HiFi"',
-                       'File "/OnePlus/Denniz/HiFi.conf"'):
+                       'File "/OnePlus/Denniz/HiFi.conf"',
+                       'SectionUseCase."Speaker"',
+                       'File "/OnePlus/Denniz/Speaker.conf"'):
             self.assertIn(marker, main)
         # Driver short name from /proc/asound/cards is truncated to 15 chars;
         # the card long name stays mt6893_mt6359_denniz.
@@ -501,7 +508,7 @@ class AudioAmpPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-amp.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-mic.patch\n"),
                         recipe.index("denniz-audio-amp.patch\n"))
-        self.assertIn("pkgrel=17\n", recipe)
+        self.assertIn("pkgrel=18\n", recipe)
 
     def test_amp_patch_files_and_scope(self):
         headers = re.findall(r"^--- (?:a/|/dev/null)", AMP_PATCH.read_text(), re.MULTILINE)
@@ -598,6 +605,212 @@ class AudioAmpPatchTests(unittest.TestCase):
             "60 °C",
             "42 °C",
             "roll back",
+            "make verify",
+            "unproven",
+        ):
+            self.assertIn(marker, text)
+
+
+class AudioSpeakerPatchTests(unittest.TestCase):
+    """R17: I2S3 DAI link to the two TFA9874 amplifiers and default-off route."""
+
+    def test_speaker_patch_is_packaged_after_the_amp_patch(self):
+        recipe = (PACKAGE / "APKBUILD").read_text()
+        self.assertIn("\tdenniz-audio-speaker.patch\n", recipe)
+        digest = hashlib.sha512(SPEAKER_PATCH.read_bytes()).hexdigest()
+        self.assertIn(f"{digest}  denniz-audio-speaker.patch\n", recipe)
+        self.assertLess(recipe.index("denniz-audio-amp.patch\n"),
+                        recipe.index("denniz-audio-speaker.patch\n"))
+        self.assertIn("pkgrel=18\n", recipe)
+
+    def test_speaker_patch_files_and_scope(self):
+        added_headers = re.findall(r"^\+\+\+ b/([^\t\n]+)", SPEAKER_PATCH.read_text(), re.MULTILINE)
+        self.assertEqual(added_headers, [
+            DTS,
+            KCONFIG,
+            CARD_DRIVER,
+            TFA_CODEC,
+        ])
+        self.assertEqual(len(re.findall(r"^--- a/", SPEAKER_PATCH.read_text(), re.MULTILINE)), 4)
+
+    def test_machine_driver_adds_minimal_i2s3_speaker_link(self):
+        raw = added(CARD_DRIVER, SPEAKER_PATCH)
+        code = code_lines(raw)
+        for marker in (
+            "SND_SOC_DAILINK_DEFS(speaker,",
+            'COMP_CPU("I2S3")',
+            'COMP_CODEC("tfa9865.8-0034",',
+            'COMP_CODEC("tfa9865.8-0037",',
+            '"tfa9873-hifi"',
+            '.name = "I2S3 Speaker"',
+            '.no_pcm = 1',
+            '.playback_only = 1',
+            '.ignore_suspend = 1',
+            'SND_SOC_DAIFMT_I2S | SND_SOC_DAIFMT_NB_NF |',
+            'SND_SOC_DAIFMT_CBC_CFC',
+            'mt6893_speaker_hw_params_fixup',
+            'SNDRV_PCM_HW_PARAM_RATE)->min = 48000',
+            'SNDRV_PCM_HW_PARAM_CHANNELS)->min = 2',
+            'SNDRV_PCM_FORMAT_S32_LE',
+            'SND_SOC_DAPM_SPK("Speakers", NULL)',
+            'SOC_DAPM_PIN_SWITCH("Speakers")',
+            '{ "Speakers", NULL, "Speaker Right OUT" }',
+            '{ "Speakers", NULL, "Speaker Left OUT" }',
+            '.controls = mt6893_mt6359_denniz_controls',
+            '.num_controls = ARRAY_SIZE(mt6893_mt6359_denniz_controls)',
+            '.be_hw_params_fixup = mt6893_speaker_hw_params_fixup',
+        ):
+            self.assertIn(marker, raw if marker.startswith(".name") else code)
+        for forbidden in (
+            "Receiver", "Headphone", "LINEOUT", "HP Mux", "RCV Mux", "LOL Mux",
+            "DAC In Mux", "i2c_transfer", "i2c_smbus", "regmap_read",
+            "regmap_write", "gpiod_set_value", "of_get_named_gpio",
+            "snd_soc_dapm_enable_pin", "snd_soc_component_write",
+        ):
+            self.assertNotIn(forbidden, code)
+
+    def test_container_absence_binds_the_codec_but_keeps_it_off(self):
+        raw = added(TFA_CODEC, SPEAKER_PATCH)
+        code = code_lines(raw)
+        for marker in (
+            "bool container_loaded;",
+            "if (!tfa9865->container_loaded)",
+            "failed to load %s, amplifier disabled",
+            "no settings for %#x in %s, amplifier disabled",
+            "tfa9865->container_loaded = true;",
+        ):
+            self.assertIn(marker, raw if "failed to load" in marker or "no settings" in marker else code)
+        # Both the AMPE update and the DAPM power-up path must refuse without
+        # a loaded container; the power-up guard returns before any register
+        # write, and AMPE returns without touching SYS_CTRL0.
+        self.assertEqual(code.count("if (!tfa9865->container_loaded)"), 2)
+        self.assertIn("if (!tfa9865->container_loaded)\n\t\treturn 0;", code)
+        self.assertIn("if (!tfa9865->container_loaded)\n\t\treturn -ENODEV;", code)
+        # Firmware is still loaded and parsed before the container flag or
+        # PWDN is set.
+        sec = section(TFA_CODEC, SPEAKER_PATCH)
+        self.assertLess(sec.index("request_firmware(&fw, fw_name, dev)"),
+                        sec.index("tfa9865->container_loaded = true;"))
+        self.assertLess(sec.index("tfa9873_parse_container"),
+                        sec.index("tfa9865->container_loaded = true;"))
+        self.assertNotIn("tfa9873_write_opt(tfa9865)", raw)
+
+    def test_dt_enables_only_proven_i2s3_pins_and_names_the_codecs(self):
+        board_added = code_lines(section(DTS, SPEAKER_PATCH))
+        for marker in (
+            '"aud_gpio_i2s3_off", "aud_gpio_i2s3_on";',
+            'pinctrl-6 = <&aud_gpio_i2s3_off>;',
+            'pinctrl-7 = <&aud_gpio_i2s3_on>;',
+            'sound-name-prefix = "Speaker Right";',
+            'sound-name-prefix = "Speaker Left";',
+        ):
+            self.assertIn(marker, added(DTS, SPEAKER_PATCH))
+        # No clock or new pinmux is invented here: the AFE node already has
+        # top_i2s3_m_sel and the pinctrl states already exist in the board DTS.
+        for forbidden in ("clocks =", "assigned-clocks", "pinmux =", "firmware-name",
+                          "pinctrl-names = \"i2s", "I2S_FORMAT"):
+            self.assertNotIn(forbidden, board_added)
+        kconfig = added(KCONFIG, SPEAKER_PATCH)
+        self.assertIn("select SND_SOC_TFA9865", kconfig)
+
+
+class AudioSpeakerUcmTests(unittest.TestCase):
+    """R17: Speaker verb/device is behind an explicit verb and off by default."""
+
+    def test_speaker_conf_routes_dl1_to_i2s3_and_keeps_mt6359_open(self):
+        code = code_lines(UCM_SPEAKER.read_text())
+        for marker in (
+            "SectionVerb",
+            "SectionDevice.\"Speaker\"",
+            "cset \"name='HP Mux' Open\"",
+            "cset \"name='RCV Mux' Open\"",
+            "cset \"name='LOL Mux' Open\"",
+            "cset \"name='I2S3_CH1 DL1_CH1' 1\"",
+            "cset \"name='I2S3_CH2 DL1_CH2' 1\"",
+            "cset \"name='Speakers Switch' 1\"",
+            "cset \"name='Speakers Switch' 0\"",
+            "cset \"name='I2S3_CH1 DL1_CH1' 0\"",
+            "cset \"name='I2S3_CH2 DL1_CH2' 0\"",
+            'PlaybackPCM "hw:${CardId},0"',
+            "PlaybackChannels 2",
+        ):
+            self.assertIn(marker, code)
+        for forbidden in ("Audio Playback", "Voice Playback", "Earpiece",
+                          "Headphone", "Receiver", "ADDA_DL_CH1", "ADDA_DL_CH2",
+                          "tfa98xx", "tfa9865", "i2c"):
+            self.assertNotIn(forbidden, code)
+
+    def test_hifi_verb_stays_default_and_speaker_is_a_separate_verb(self):
+        main = UCM_MAIN.read_text()
+        self.assertLess(main.index('SectionUseCase."HiFi"'),
+                        main.index('SectionUseCase."Speaker"'))
+        hifi = code_lines(UCM_HIFI.read_text())
+        self.assertNotIn("Speaker", hifi)
+        self.assertNotIn("I2S3_CH", hifi)
+        self.assertNotIn("Speakers Switch", hifi)
+        # Speaker is only reachable through the explicitly selected verb.
+        self.assertNotIn('SectionDevice."Speaker"', hifi)
+        self.assertNotIn('SectionUseCase."Speaker"', UCM_HIFI.read_text())
+
+
+class TfaPrivateFirmwareTests(unittest.TestCase):
+    """R17: optional private firmware package recipe; binary never in git."""
+
+    def test_recipe_installs_root_only_at_the_kernel_firmware_path(self):
+        recipe = (TFA_PRIVATE / "APKBUILD").read_text()
+        for marker in (
+            "pkgname=firmware-oneplus-denniz-tfa-private",
+            "license=\"proprietary\"",
+            "source=\"tfa98xx.cnt\"",
+            "b8934c9cd9966d44bd02a4954fe7d2d25b13004a7648ab1d95dfae1a7f0d13c1003e103aafeb6134597cedb6a0fe2b70135b346f0ac14f13ae58dba91c40fcf9  tfa98xx.cnt",
+            'install -Dm600 "$srcdir/tfa98xx.cnt" "$pkgdir/usr/lib/firmware/tfa98xx.cnt"',
+        ):
+            self.assertIn(marker, recipe)
+        # No binary or other private input is committed in the package dir.
+        self.assertEqual(sorted(p.name for p in TFA_PRIVATE.iterdir()), ["APKBUILD"])
+
+    def test_optional_package_does_not_affect_the_normal_build(self):
+        import sys
+        sys.path.insert(0, str(REPO / "tools"))
+        from nordbuild import apkbuild, config
+        self.assertNotIn("firmware-oneplus-denniz-tfa-private", config.PACKAGES)
+        for package in config.PACKAGES:
+            self.assertNotIn("firmware-oneplus-denniz-tfa-private",
+                             (REPO / "device/testing" / package / "APKBUILD").read_text())
+        recipe = apkbuild.parse(TFA_PRIVATE / "APKBUILD")
+        self.assertEqual(apkbuild.validate_structure(recipe), [])
+        self.assertEqual(recipe.pkgname, "firmware-oneplus-denniz-tfa-private")
+        self.assertEqual(recipe.source_names(), ["tfa98xx.cnt"])
+
+
+class AudioSpeakerDocTests(unittest.TestCase):
+    def test_document_records_the_r17_speaker_wiring_and_tiny_tone_plan(self):
+        text = DOC.read_text()
+        for marker in (
+            "R17",
+            "denniz-audio-speaker",
+            "I2S3 Speaker",
+            "tfa9865.8-0034",
+            "tfa9865.8-0037",
+            "tfa9873-hifi",
+            "Speaker Right",
+            "Speaker Left",
+            "aud_gpio_i2s3_on",
+            "Speakers Switch",
+            "SectionUseCase.\"Speaker\"",
+            "Speaker.conf",
+            "firmware-oneplus-denniz-tfa-private",
+            "/usr/lib/firmware/tfa98xx.cnt",
+            "0600",
+            "container_loaded",
+            "2a2479afa6048532f473e8bfd0076aa94eb0948414647c3e368b86bf0bee1f31",
+            "0.25 s",
+            "-34 dBFS",
+            "60 °C",
+            "42 °C",
+            "display",
+            "touch",
+            "restore",
             "make verify",
             "unproven",
         ):

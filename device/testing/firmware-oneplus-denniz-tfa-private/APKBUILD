@@ -1,0 +1,28 @@
+# LOCAL ONLY. Proprietary NXP TFA9874 "container" with the board settings,
+# boost and speaker protection limits for this handset's two amplifiers,
+# copied read-only from the phone's vendor odm partition (sha256
+# 635300fb...).  Never publish this package or its input; keep the binary
+# only in the private build area on the build host, never in git.
+# Optional and built separately: the normal linux/device/mobile build does
+# not need this package or file.
+maintainer=""
+pkgname=firmware-oneplus-denniz-tfa-private
+pkgver=1
+pkgrel=0
+pkgdesc="OnePlus Nord 2 5G NXP TFA9874 amplifier container (private, optional)"
+url="https://postmarketos.org"
+arch="aarch64"
+license="proprietary"
+options="!check !strip !archcheck !tracedeps"
+source="tfa98xx.cnt"
+
+package() {
+	# request_firmware("tfa98xx.cnt") reads /lib/firmware/tfa98xx.cnt,
+	# which is /usr/lib/firmware/tfa98xx.cnt on this usrmerged rootfs.
+	# Root-only: only the kernel firmware loader needs it.
+	install -Dm600 "$srcdir/tfa98xx.cnt" "$pkgdir/usr/lib/firmware/tfa98xx.cnt"
+}
+
+sha512sums="
+b8934c9cd9966d44bd02a4954fe7d2d25b13004a7648ab1d95dfae1a7f0d13c1003e103aafeb6134597cedb6a0fe2b70135b346f0ac14f13ae58dba91c40fcf9  tfa98xx.cnt
+"

@@ -2,7 +2,7 @@
 maintainer=""
 pkgname=oneplus-denniz-mobile
 pkgver=0.1
-pkgrel=4
+pkgrel=5
 pkgdesc="Phosh on the usable part of the OnePlus Nord 2 5G panel, with supervised first tests"
 url="https://postmarketos.org"
 arch="aarch64"
@@ -66,6 +66,7 @@ source="
 	90_oneplus-denniz-mobile.gschema.override
 	mt6893_mt6359_denniz.conf
 	denniz-HiFi.conf
+	denniz-Speaker.conf
 	"
 builddir="$srcdir"
 
@@ -96,6 +97,8 @@ package() {
 		"$pkgdir/usr/share/alsa/ucm2/conf.d/mt6893_mt6359_d/mt6893_mt6359_denniz.conf"
 	install -Dm644 denniz-HiFi.conf \
 		"$pkgdir/usr/share/alsa/ucm2/OnePlus/Denniz/HiFi.conf"
+	install -Dm644 denniz-Speaker.conf \
+		"$pkgdir/usr/share/alsa/ucm2/OnePlus/Denniz/Speaker.conf"
 
 	# Touch loads only after its supervised test. The shell itself is not enabled: "denniz-ui enable".
 	mkdir -p "$pkgdir/usr/lib/systemd/system/multi-user.target.wants" "$pkgdir/etc/systemd/system" \
@@ -123,6 +126,7 @@ f3095fda02134220e20cb3d433d1edb9d75e2f102d540bc900379f3f5d1204e4e56152aab3a84d88
 993d76ded6fe0bba8a4f79ef47d7a607c72b94790f16924445eae3c2170eacf436afa96152cc8c0d79217a6c6d7918caed58941f9cd9690127ef861c6dfe5f63  logind.conf
 b49ae0af1fc8b97625de16612d7e565a4747605f435a36f77c8097a111db467ad7e27b6f8a435f54fd6d95d885744851e2f9456592cffbcbf5d15e22b36b66fc  oneplus-denniz-panel.json
 645eaa22d7000cebd5cbf69b48b0a87e0491fec1a5e7082176f3f10166ca25f7cc76844af11d5ee2751215f470a0e4bcc2eba9c449d73eccf05e7977de5c3a39  90_oneplus-denniz-mobile.gschema.override
-5d8c5bac6f419c35ab1f67dbfd7d99908be7c1c41a3347522ecbe0aa3dc022a0fd4e1884264befef58298a6c7ffbc8950dc7f0c737ade3dd151b33d161e32f60  mt6893_mt6359_denniz.conf
+9e870c9706ed19ebf1ea8cae11ba9985a50e5c9937de994268f6ffec553a5206aac23c90c285cdd403d98c6623b8e298c7875c1e9196443ef56bf51e2da73607  mt6893_mt6359_denniz.conf
 5f89f9eb6db51e27faa08623178e47f19ea1181b150d07bcb33aefe194c91c70664a296f40847a6e78b56b0b1e8e8c0a1c57f1557d31e89dca49e894d21e9dc7  denniz-HiFi.conf
+1073fa28315f60193f1dd68f76d690975e05a3f60bbc77760b74921be4177d7f0878fcf53e7ee4a0c6e807f32e3b8e4b50cbffff1ad1da1a714a71dc7f8468da  denniz-Speaker.conf
 "
