@@ -82,7 +82,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=18\n", recipe)
+        self.assertIn("pkgrel=19\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -434,7 +434,7 @@ class AudioDocTests(unittest.TestCase):
         ):
             self.assertIn(marker, text)
         # The first probe must not ask for writes, flashes or reboots.
-        first = text.split("### Step 2", 1)[0]
+        first = text.split("### Step 1 — read-only enumeration", 1)[1].split("### Step 2", 1)[0]
         for dangerous in ("apk add", "fastboot flash", "systemctl reboot", "modprobe", "i2cdetect"):
             self.assertNotIn(dangerous, first)
 
@@ -508,7 +508,7 @@ class AudioAmpPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-amp.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-mic.patch\n"),
                         recipe.index("denniz-audio-amp.patch\n"))
-        self.assertIn("pkgrel=18\n", recipe)
+        self.assertIn("pkgrel=19\n", recipe)
 
     def test_amp_patch_files_and_scope(self):
         headers = re.findall(r"^--- (?:a/|/dev/null)", AMP_PATCH.read_text(), re.MULTILINE)
@@ -541,6 +541,27 @@ class AudioAmpPatchTests(unittest.TestCase):
         self.assertEqual(board_added.count('compatible = "nxp,tfa9874";'), 2)
         for forbidden in ("sound-dai =", "tfa_channel", "firmware-name",
                           "i2s3", "I2S3", "cs35l41", "speaker", "amp-supply"):
+            self.assertNotIn(forbidden, board_added)
+
+    def test_i2c8_controller_clock_and_pinmux_are_brought_up(self):
+        # R18: i2c8 was dead to all transfers on R15 (docs/AUDIO-BRINGUP.md).
+        board_added = code_lines(section(DTS, AMP_PATCH))
+        for marker in (
+            'clock-div = <1>;',
+            'clock-frequency = <400000>;',
+            'clocks = <&imp_iic_wrap_s 4>, <&infracfg_ao 73>;',
+            'pinctrl-names = "default";',
+            'pinctrl-0 = <&denniz_i2c8_pins>;',
+            'denniz_i2c8_pins: denniz-i2c8-pins {',
+            'pinmux = <0x7a01>, <0x7b01>;',
+            'bias-pull-up;',
+        ):
+            self.assertIn(marker, board_added)
+        # The vendor clock-div = 5 and infracfg_ao I2C8 gate are the bug.
+        self.assertNotIn('clock-div = <5>;', board_added)
+        self.assertNotIn('clocks = <&infracfg_ao 67', board_added)
+        # i2c8 bring-up must not touch display pinctrl or GPIO 148's state.
+        for forbidden in ('lcd_bias', 'gpio148', 'mtkfb'):
             self.assertNotIn(forbidden, board_added)
 
     def test_driver_is_the_upstream_tfa9865_backport_and_requires_firmware(self):
@@ -621,7 +642,7 @@ class AudioSpeakerPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-speaker.patch\n", recipe)
         self.assertLess(recipe.index("denniz-audio-amp.patch\n"),
                         recipe.index("denniz-audio-speaker.patch\n"))
-        self.assertIn("pkgrel=18\n", recipe)
+        self.assertIn("pkgrel=19\n", recipe)
 
     def test_speaker_patch_files_and_scope(self):
         added_headers = re.findall(r"^\+\+\+ b/([^\t\n]+)", SPEAKER_PATCH.read_text(), re.MULTILINE)
@@ -815,6 +836,38 @@ class AudioSpeakerDocTests(unittest.TestCase):
             "unproven",
         ):
             self.assertIn(marker, text)
+
+
+class AudioAmpBusFixDocTests(unittest.TestCase):
+    def test_document_records_the_r18_i2c8_fix_and_phone_plan(self):
+        text = DOC.read_text()
+        for marker in (
+            "R18",
+            "i2c8",
+            "mt6893.dtsi:5736,5741,5743",
+            "mt6893_vendor.dts:6308-6309",
+            "clock-div = <1>",
+            "imp_iic_wrap_s 4",
+            "infracfg_ao 73",
+            "GPIO122 SCL8, GPIO123 SDA8",
+            "denniz_i2c8_pins",
+            "reset GPIO",
+            "firmware",
+            "i2ctransfer",
+            "0x74",
+            "0.25 s",
+            "-34 dBFS",
+            "60 °C",
+            "42 °C",
+            "display",
+            "GPIO 148",
+            "make verify",
+            "unproven",
+        ):
+            self.assertIn(marker, text)
+        checklist = (REPO / "docs/PHONE-TEST-CHECKLIST.md").read_text()
+        self.assertIn("## 17. R18", checklist)
+        self.assertIn("denniz_i2c8_pins", checklist)
 
 
 if __name__ == "__main__":

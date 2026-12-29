@@ -843,6 +843,115 @@ bus-6 timeout was the stale R14 bus number).
 power/regulator, bus timing) so `tfa9865` probe succeeds and card 0 registers;
 then rerun the read-only pass and only then the supervised 15d tests.
 
+### R18: i2c8 controller bring-up fix for the TFA9874 bus (offline only, 2026-12-29)
+
+`denniz-audio-amp.patch` (linux package `pkgrel=19`) now also brings up the i2c8
+controller; no C driver change, the TFA9874 nodes and the default-off speaker
+route are unchanged. **Phone not touched**: no install, flash, push, reboot or
+full build.
+
+**Root cause.** The R15 timeouts are the i2c8 bus, not the amplifier chips: on
+R15 every transfer on `i2c-5` timed out, including the camera EEPROM at 0x50
+(section 16), while the charger on separate i2c11/i2c-7 was healthy. In the
+pinned tree the vendor-style i2c8 node is still unusable under mainline:
+
+- **Wrong main clock and divider.** `mt6893.dtsi:5736,5741,5743` gives i2c8
+  `clocks = <&infracfg_ao 0x43 &infracfg_ao 0x49>` and `clock-div = <5>`. The
+  vendor source `mt6893_vendor.dts:6308-6309` and decompiled stock DT
+  `stock0.dts:6296,6301` show the main clock is `imp_iic_wrap_s`
+  `AP_I2C8_CG_RO`, with only APDMA from `infracfg_ao`; mainline
+  `mediatek,mt6893-clk.h:254,260,300` maps `AP_I2C8` = 4, `APDMA` = 73 and
+  `I2C8` = 67 (the gate the vendor dtsi named). `clock-div = 5` is the same
+  mainline mistake already fixed for i2c0 in `denniz-touch.patch:57`
+  (`docs/TOUCHSCREEN.md:627-635`: mainline writes 0 to `CLOCK_DIV`, so the bus
+  runs about 5x the intended speed).
+- **No pinmux for the bus.** Mainline `i2c-mt65xx.c` has no pinctrl code and
+  ignores the vendor `scl-gpio-id`/`sda-gpio-id` (`mtk_i2c_parse_dt`,
+  `i2c-mt65xx.c:1350-1378`); `denniz-touch.patch:31-35,55-61` added the
+  equivalent `denniz_i2c0_pins` state for i2c0, but i2c8 was disabled until R16
+  and never got one. GPIO122/123 stayed unmuxed instead of func 1 SCL8/SDA8
+  (`mt6893-pinfunc.h:793,796`), which matches timeouts on every i2c8 transfer.
+- **Other candidates checked.** Reset polarity/timing already matches the vendor
+  (`oplus_audio_extend.dtsi:16,26` uses GPIO 111/148 active-high flags 0;
+  `op_r_tfa98xx.c:4130-4139` pulses high 1 ms then low 1 ms; `tfa9865.c:873-880`
+  drives `GPIOD_OUT_HIGH`, waits 1 ms, drives low and waits 5 ms for TFA9874).
+  `tfa9873_init` reads the same revision register (`tfa9865.c:771-772`) and the
+  firmware path is the installed `/usr/lib/firmware/tfa98xx.cnt`
+  (`tfa9865.c:806`, default `tfa98xx.cnt`). The optional 1.8 V `vddd-supply`
+  remains unmodelled and is **not** changed (vendor `tfa98xx_vdd`,
+  `op_r_tfa98xx.c:4359-4389`); it cannot explain timeouts on the camera EEPROM.
+
+**Change.** In `denniz-audio-amp.patch` the `&i2c8` node now sets
+`clock-div = <1>;`, `clock-frequency = <400000>;`,
+`clocks = <&imp_iic_wrap_s 4>, <&infracfg_ao 73>;` and
+`pinctrl-names = "default"; pinctrl-0 = <&denniz_i2c8_pins>;`. A `&pio` node
+`denniz_i2c8_pins` muxes `<0x7a01>, <0x7b01>` (GPIO122 SCL8, GPIO123 SDA8) with
+`bias-pull-up`. No display/mtkfb pinctrl, power rail, reset GPIO, GPIO 148
+state, firmware path, driver code or speaker route is changed; the amplifier
+stays off by default and without the container.
+
+**Offline verification (build-host.example.invalid, 2026-12-29, reused
+`~/charge-limit-build/tree` and `out`, logs in `~/nord2-work/amp-fix-build`).** Pristine
+tree resynced and all 17 patches applied cleanly; `denniz_defconfig` and
+`olddefconfig` succeeded; `mediatek/mt6893-oneplus-denniz.dtb`,
+`sound/soc/codecs/tfa9865.o`, `sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.o`
+and `sound/soc/codecs/mt6359.o` compiled with exit 0 and the same 59
+pre-existing DT warnings (no new warning). Decompiled DTB: i2c8 `status =
+"okay"`, `clock-div = <0x01>`, `clock-frequency = <0x61a80>`, clocks
+`<0xb6 0x04 0x3c 0x49>` (phandle 0xb6 = `imp_iic_wrap_s`), `pinctrl-names =
+"default"`, `pinctrl-0 = <0x99>`, pinmux `<0x7a01 0x7b01>` with `bias-pull-up`,
+both `tfa9874@34`/`@37` nodes and prefixes intact. `make test` passes with the
+new offline check. Not done: full kernel/Image build, package build, `make
+verify`, QEMU, or any phone contact. Because the kernel package/DTB changed,
+`make verify` and a QEMU package-upgrade/boot check remain required before the
+phone (AGENTS.md).
+
+**Phone test plan (requires separate owner OK; phone not touched in this
+change).** Preconditions and stop limits as in 15c/15d: owner present, phone out
+of its case on a non-flammable surface, cool start below 40 °C SoC / 35 °C
+battery; rollback set `linux-oneplus-denniz=7.3.3-r18`/`r15`, mobile `0.1-r5`/
+`r4` and R14 recovery image (`r14-boot.img` `801ae24f…`) retained. **Stop
+limits: any SoC zone ≥ 60 °C or battery ≥ 42 °C**, +10 °C from start, >5 °C/s
+rise, unreadable/frozen sensor 10 s, SSH loss 15 s, any kernel warning/oops,
+any I2C/PMIC/codec/ASoC/tfa error, log flood, reset, swelling/smell/hiss,
+display flicker or touch loss. On any stop: do not write, unplug USB first, use
+the recovery route; never a plain `reboot`.
+
+1. **Read-only i2c probe first** after an owner-approved R18 image (kernel
+   `7.3.3-r19`, mobile `0.1-r5`, optional firmware APK installed): keep
+   `denniz-ui` and thermal status open. Check `ls /dev/i2c-*`, `dmesg | grep -iE
+   'tfa|i2c-?5|i2c8|asoc|snd'`, `/proc/asound/cards`, `/proc/asound/pcm`,
+   `aplay -l`, `lsmod | grep -E 'tfa|mt6893|mt6359'`, read-only `amixer -c 0
+   contents` (`Speakers Switch`, `I2S3_CH1/CH2 DL1_CH1/2` off, `HP Mux`/`RCV
+   Mux`/`LOL Mux` `Open`), and a read-only i2c probe of each TFA9874 address
+   (e.g. `i2ctransfer -f -y 5 w1@0x34 0x03 r2` and `w1@0x37 0x03 r2`; expect a
+   reply with low byte `0x74`, not `Operation timed out`). Confirm i2c8 is
+   `okay`, both nodes and pinctrl exist in the DT, the card registers and both
+   `tfa9865` probes bind with the container loaded or a clean no-container
+   warning. Display/touch/Phy normal (GPIO 148 check), temps flat. No mixer
+   writes, UCM set or playback in this pass; listen for silence. Stop on any
+   node/control/error difference or display/touch change.
+2. **Tiny tone** only with a separate explicit OK and only if the read-only
+   pass is clean: use the 15d 0.25 s, 48 kHz stereo S16_LE, 440 Hz, -34 dBFS
+   tone (`sha256 2a2479af…`), enable only the UCM `Speaker` verb/device, play
+   one burst via `hw:0,0`, listen from 20 cm, and restore explicitly as in 15d.
+   Total audible-risk time ≤5 s per attempt and ≤10 s per session; any pop,
+   click, buzz, rattle, hiss, DC thump, voice-coil oddity, error or >10 °C rise
+   is a stop.
+3. **Restore** as in 15d/15e; if anything is wrong, disconnect USB, do not
+   write, and roll back via 15e and the retained recovery image.
+
+**Risks / still unproven.** Whether the clock/pinmux fix makes both TFA9874s
+answer at 0x34/0x37 and the container parse; GPIO 148 is still the legacy
+`lcd_bias_enn0_gpio` in the unused vendor mtkfb pinctrl, so display flicker on
+probe is a stop; i2c8 is shared with camera EEPROMs (no camera driver is bound
+and no camera is accessed by this change); the 1.8 V `vddd-supply` is not
+modelled; `bias-pull-up` is added to complement the board pull-ups; the actual
+bus speed is computed, not measured; and the I2S3/TDM audible path and
+speaker-protection container limits remain unproven until the supervised tone
+test. Only the offline build and `make test` prove this change; `make verify`,
+QEMU and the phone test remain.
+
 ### Next steps after R13 (R14 adds the user PCMs and UCM; this list is still open)
 
 1. TFA9874 speakers/earpiece: R16 backported the upstream tfa9865 v3 TFA9874

@@ -1,11 +1,23 @@
 --- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
 +++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
-@@ -3423,7 +3423,29 @@
+@@ -3423,7 +3423,50 @@
  };
  
  &i2c8 {
 -	status = "disabled";
 +	status = "okay";
++
++	/*
++	 * i2c8@11D04000 is Linux i2c-5.  The vendor dtsi clock provider and
++	 * clock-div are wrong under mainline (compare i2c0 in denniz-touch.patch
++	 * and the stock0.dts i2c8 node), and no pinctrl state muxed GPIO122/123
++	 * to SCL8/SDA8, so every transfer timed out on R15.
++	 */
++	clock-div = <1>;
++	clock-frequency = <400000>;
++	clocks = <&imp_iic_wrap_s 4>, <&infracfg_ao 73>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&denniz_i2c8_pins>;
 +
 +	/*
 +	 * Two NXP TFA9874 speaker amplifiers on AFE I2S3.  The driver is the
@@ -27,6 +39,15 @@
 +		reg = <0x37>;
 +		reset-gpios = <&pio 148 0>;	/* active high, left/top amp */
 +		#sound-dai-cells = <0>;
++	};
++};
++
++&pio {
++	denniz_i2c8_pins: denniz-i2c8-pins {
++		pins {
++			pinmux = <0x7a01>, <0x7b01>;	/* GPIO122 SCL8, GPIO123 SDA8 */
++			bias-pull-up;
++		};
 +	};
  };
  
