@@ -1,13 +1,12 @@
 # Audio bring-up on the OnePlus Nord 2 5G (DN2103, denniz)
 
-Status: **R12 (kernel `7.3.3-r13`) installed on the phone and read-only audio
-enumeration run on 2026-12-29; no sound card, no module load, no mixer write.**
-Next offline change: **R13 candidate** (kernel package `7.3.3-r14`,
-`denniz-audio-card.patch`) adds a minimal denniz MT6359 machine card and codec
-modalias autoload; it is compiled offline only. **Phone not touched.** No internal
-ALSA card exists on R11 or R12. This note records the real hardware, what the
-mainline/fork kernel and packages have, what was changed locally, and the
-supervised phone plan for after the owner builds and approves a test image.
+Status: **R13 (kernel `7.3.3-r14`) installed on the phone and read-only card
+enumeration run on 2026-12-29; the minimal MT6359 denniz card enumerates with no
+user PCM, no mixer write, no playback and no output routing.** R12 had no sound
+card; R13 adds the card and codec modalias autoload. Next work: user PCM/DAPM
+route, ALSA UCM, then TFA9874 driver plus `tfa98xx.cnt`. This note records the real
+hardware, what the mainline/fork kernel and packages have, what was changed
+locally, and the supervised phone test results.
 
 ## 1. Hardware
 
@@ -88,7 +87,7 @@ Why this is the smallest safe step: it is a DT/defconfig correction validated by
 compiling the DTB, touches no bus or amplifier, and removes a real hazard (a future
 enable of the chopin card would program absent/incorrect CS35L41 settings).
 
-### R13 candidate: minimal MT6359 card and codec autoload (implemented locally, not installed)
+### R13: minimal MT6359 card and codec autoload (installed and tested on the phone 2026-12-29)
 
 `denniz-audio-card.patch` adds the smallest card that can bind the MT6893 AFE to
 the MT6359 codec without touching any amplifier or audio pin:
@@ -216,6 +215,35 @@ temp file, play it back, and check speech is clear with no hum or echo; stop on 
 or thermal rise. Do not test TFA9874 speakers until the vendor container and driver
 are in place and the owner approves a low-volume trial.
 
+### Result of the R13 read-only card enumeration, 2026-12-29
+
+R13 `7.3.3-oneplus-denniz` (kernel build `Tue Dec 29 02:31:21 UTC 2026`), packages
+`7.3.3-r14` / `0.1-r3`; full session table in
+[PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 13.
+
+- `/proc/asound/cards`: card 0 `[mt6893mt6359den]` `mt6893_mt6359_d -
+  mt6893_mt6359_denniz`; `/proc/asound/pcm` empty; `aplay -l` and `arecord -l` show
+  no playback/capture devices (no user PCM).
+- `lsmod`: `mt6893_mt6359_denniz`, `snd_soc_mt6359`, `snd_soc_mt8192_afe`,
+  `snd_soc_mtk_common` and core ALSA loaded through bus modalias, with no forced
+  module load.
+- `/sys/bus/platform/devices/mt6359-sound/modalias` is `platform:mt6359-sound`;
+  both `mt6359-sound` and `mt6893_mt6359_denniz` platform drivers are bound.
+- DT `sound` exists with compatible `mediatek,mt6893-mt6359-denniz`, model
+  `mt6893_mt6359_denniz` and `mediatek,platform` phandle; `audio-codec` exists;
+  i2c8 `disabled`; no TFA9874 or CS35L41 node.
+- dmesg: no I2C/PMIC/codec/ASoC error and no amplifier message; only MT6359
+  parse-dt defaults (`dmic-mode`, `mic-type-0/1/2`), `audio-routing not found:
+  using legacy probe` and the driver-name truncation `mt6893_mt6359_denniz` →
+  `mt6893_mt6359_d` (the ALSA id).
+- `amixer -c 0 contents` read only: output switches off, HP/RCV muxes Open; no
+  mixer write, no register write, no playback. Audible silence was not verified
+  remotely.
+
+Next blocker: user PCM/DAPM route and ALSA UCM, then the TFA9874 amplifier driver
+plus `tfa98xx.cnt` container for speakers. Do not enable the chopin card or route
+speakers.
+
 ### Result of the R12 read-only enumeration, 2026-12-29
 
 R12 `7.3.3-oneplus-denniz`, kernel build `Mon Dec 28 23:01:52 UTC 2026`, packages
@@ -251,8 +279,8 @@ speakers.
 
 ## 6. R13 candidate supervised phone test plan (read-only card enumeration)
 
-**Phone not touched by this offline change.** This plan needs separate owner OK for
-a test image build, `make verify` and any phone interaction. Start cool (< 40 °C SoC,
+**This plan ran on the phone on 2026-12-29 for R13; see the R13 result above.** It
+still needs separate owner OK for any later change. Start cool (< 40 °C SoC,
 < 35 °C battery), out of its case, attended, on a non-flammable surface.
 
 **Stop limits: any SoC zone ≥ 60 °C or battery ≥ 42 °C**, +10 °C from start,

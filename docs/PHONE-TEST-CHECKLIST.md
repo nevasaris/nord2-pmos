@@ -1111,7 +1111,7 @@ Audio next blocker: no sound card because the MT6359 codec module is not loaded 
    fastboot reboot recovery
    ```
 
-## 13. R13: minimal MT6359 card built and QEMU-tested (owner-approved, phone not touched)
+## 13. R13: minimal MT6359 card built, QEMU-tested and phone-tested (2026-12-29)
 
 R13 is the kernel package `linux-oneplus-denniz-7.3.3-r14` only; `oneplus-denniz-mobile` stays `0.1-r3`. It adds `denniz-audio-card.patch`: a minimal MT6893 AFE + MT6359 machine card (`mediatek,mt6893-mt6359-denniz`), one backend `ADDA`/`mt6359-snd-codec-aif1` link with no user PCM, no DAPM route, no jack, no I2S3/TFA9874/FSA4480 node, plus `MODULE_ALIAS("platform:mt6359-sound")` on the MT6359 codec for bus-modalias autoload. Binding the card runs the upstream MT6359 codec init sequence (standard codec registers, no output/amplifier enable); all outputs and amplifiers stay off and the phone should be silent.
 
@@ -1253,6 +1253,24 @@ amixer -c 0 contents 2>&1
 - **Expected audio (R13 only read-only enumeration):** `/proc/asound/cards` lists the card `mt6893_mt6359_denniz` (ALSA id `mt6893_mt6359_d`); `/proc/asound/pcm` has no user playback/capture entry and `aplay -l`/`arecord -l` show no playback/capture devices (only the internal BE link exists; no output routing and no user PCM); `lsmod` shows `snd_soc_mt6359` and `mt6893_mt6359_denniz` (module file `mt6893-mt6359-denniz.ko`), plus `snd_soc_mt8192_afe` and core ALSA, loaded through bus modalias without a forced module load; `/sys/bus/platform/devices/mt6359-sound/modalias` reads `platform:mt6359-sound`; both `mt6359-sound` and `mt6893_mt6359_denniz` platform drivers are bound; DT `sound` exists with compatible `mediatek,mt6893-mt6359-denniz` and model `mt6893_mt6359_denniz`; `audio-codec` exists; i2c8 is `disabled`; dmesg has no I2C/PMIC/codec/ASoC error and no amplifier message. **Listen for silence/nothing:** no pop, click, tone, buzz or rattle; any sound is unexpected — stop and roll back. If the modules did not autoload, record the modalias and `dmesg` and stop; do not force-load anything, do not write mixer controls and do not change routing in this pass.
 - **Stop when:** a fastboot error, wrong/lost boot, no SSH after 3 minutes, a kernel warning/oops, any I2C/sound/MT6359/ASoC error in dmesg, any unexpected sound, temperature over the limits, missing touch, Phosh not active/enabled, renderer not `gpu`, missing cooling/policy nodes or wrong `0x08`. Then 13d.
 
+### Result, 2026-12-29
+
+**Installed, flashed and booted on the phone on 2026-12-29** (build `EXAMPLE-BUILD-ID`, kernel build `Tue Dec 29 02:31:21 UTC 2026`). The MT6359 denniz card enumerated and both audio modules autoloaded; no forced module load, mixer write, codec register write, playback or output routing was done.
+
+| Check | Result |
+| --- | --- |
+| Bundle on PC and phone | `SHA256SUMS` `632cd510…`, every file `OK` on both, `KEY OK`. All APK hashes matched the table. R12 `r12-boot.img` `6ad69bd5…` |
+| Pre-install phone | R12: kernel `7.3.3-oneplus-denniz` build `Mon Dec 28 23:01:52 UTC 2026`, `7.3.3-r13` + `0.1-r3`, `/boot/boot.img` `6ad69bd5…`, shell active/enabled, renderer `gpu`, touch on, 7 controllers armed, SoC 37.4 °C max, battery 27.6 °C; R12 rollback present in `/root/nord2-example-10/rollback` |
+| 13a install | Simulation and apply both listed exactly one package, `7.3.3-r13 -> 7.3.3-r14`. Afterwards `7.3.3-r14` and `0.1-r3`; touch driver `db23180b…`. `/root/nord2-example-10/rollback` kept, R13 bundle rollback present in `/root/nord2-example-12/rollback` |
+| Phone-built boot image | `/boot/boot.img` and PC copy `r13-boot.img` both `LOCAL-ARTIFACT-DIGEST`; `verify-recovery-image.py` `PASS`; partition UUIDs `SAME` as R12; unpacked kernel `6847e8e7…` matched the table |
+| 13c flash and boot | `partition-size:recovery` `8000000`; flash `OKAY`; `reboot recovery`; SSH back; `uname` `7.3.3-oneplus-denniz` `#1 SMP PREEMPT Tue Dec 29 02:31:21 UTC 2026`; `/boot/boot.img` still `8a91c717…` |
+| 13c display, GPU, touch | `denniz-lkfb: right half FIFO levels copied from the left half` and `pushing LK pipeline frames at 2 Hz`; `card0-DSI-1`; shell active, at boot enabled, renderer `gpu`; journal `renderer gpu on /dev/dri/card0`, phoc `Output 'DSI-1' added`, `Enabling shell mode`; `panfrost-job` present and rose 361 → 367 across read-only checks; touch on, `edt_ft5x06` loaded, six good `54 52` reads, 7 controllers armed |
+| 13c thermal and charge | 18 zones: `battery-thermal` trip `40000` / hyst `3000`, 17 LVTS keep `55000` trip-charge; `mp2650-charge` max 1 cur 0 and `idle-cpu0..7` max 100 cur 0; `charge_behaviour` `[auto] inhibit-charge`; `0x08` reads `0x16` (`charging=enabled`); gauge 98%, `Not charging`, 0 mA, 8.664 V, 28.6 °C; no mp2650 or battery-thermal error |
+| Read-only audio enumeration | `/proc/asound/cards`: card 0 `[mt6893mt6359den]` `mt6893_mt6359_d - mt6893_mt6359_denniz`; `/proc/asound/pcm`: no entries; `aplay -l`/`arecord -l` show headers and no devices; `lsmod` has `mt6893_mt6359_denniz`, `snd_soc_mt6359`, `snd_soc_mt8192_afe`, `snd_soc_mtk_common` and core ALSA, loaded without a forced load; `/sys/bus/platform/devices/mt6359-sound/modalias` `platform:mt6359-sound`; drivers `mt6359-sound` and `mt6893_mt6359_denniz` both bound; DT `sound` compatible `mediatek,mt6893-mt6359-denniz`, model `mt6893_mt6359_denniz`, `mediatek,platform` phandle present; DT `audio-codec` present; i2c8 `disabled`; dmesg has no I2C/PMIC/codec/ASoC error and no amplifier message, only MT6359 parse-dt defaults (`dmic-mode`, `mic-type-0/1/2`), `audio-routing not found: using legacy probe` and the driver-name truncation `mt6893_mt6359_denniz` → `mt6893_mt6359_d`; `amixer -c 0 contents` read only (captured, all output switches off, HP/RCV muxes Open) |
+| Session limits and final state | Peak SoC 38.5 °C, battery 28.6 °C, far below 60 °C / 42 °C. No kernel warning, oops, I2C/ASoC error or SSH loss; only pre-existing Wi-Fi/BT/connfem firmware lines. No playback or mixer write; audible silence not verified remotely. Final: R13 `7.3.3-oneplus-denniz`, Phosh active and enabled at boot, renderer `gpu`, touch on, `charge_behaviour` `[auto] inhibit-charge`, `cur_state=0`, `0x08=0x16`, USB/SSH up |
+
+Audio next blocker: no user PCM, DAPM route, jack or ALSA UCM and no TFA9874 amplifier driver/`tfa98xx.cnt`; the minimal card binds silently and has no playback or capture device.
+
 ### 13d. Back to R12
 
 **OWNER OK.** Package part `[QEMU]`, flash `[unverified]`. If R13 does not start, flash the saved R12 phone recovery image first; the rootfs modules are replaced by this package rollback once SSH returns.
@@ -1273,7 +1291,7 @@ amixer -c 0 contents 2>&1
    fastboot reboot recovery
    ```
 
-**Not proven by this offline R13 work:** no phone was touched, flashed, rebooted or installed; the card bind, MT6359 codec probe init registers, bus-modalias autoload on coldplug, `/proc/asound` card name and module binding are untested on hardware. There is still no user PCM, DAPM route, UCM, speaker/earphone/microphone/headset output, TFA9874 amplifier driver or `tfa98xx.cnt` container; the card should enumerate silently only. QEMU uses a plain Linux 7.3.3 kernel without modules and proves only the package upgrade/rollback path, not the phone boot image, DT, card, audio hardware, display, GPU, touch, cooling, charging or thermal policy. `make verify` is not hardware testing.
+**Proven on the phone on 2026-12-29:** package upgrade from R12, phone-built boot image hash, recovery-only flash and boot, card enumeration, bus-modalias autoload of both codec and card modules, DT nodes and driver binding. **Still unproven:** no user PCM, DAPM route, UCM, speaker/earphone/microphone/headset output, TFA9874 amplifier driver or `tfa98xx.cnt` container; audible silence was not checked remotely and no codec register state was inspected. QEMU uses a plain Linux 7.3.3 kernel without modules and proves only the package upgrade/rollback path, not the phone boot image, DT, card, audio hardware, display, GPU, touch, cooling, charging or thermal policy. `make verify` is not hardware testing.
 
 ## Known gaps
 
