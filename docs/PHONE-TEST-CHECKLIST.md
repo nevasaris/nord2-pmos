@@ -942,9 +942,9 @@ After the session, leave the phone below the limits with `mp2650-charge/cur_stat
 
 No empty-frame count was taken: the documented `rdma1.py count` method writes the right-pipe running-empty clear bit through `/dev/mem`, so it is not read only. Empty frames remain unproven with the GPU on R11; the R9 result (0 of 6754) is the only GPU count.
 
-## 12. R12: audio first step built and QEMU-tested (phone not touched)
+## 12. R12: audio first step built, QEMU-tested and phone-tested (2026-12-29)
 
-R12 is the kernel package `linux-oneplus-denniz-7.3.3-r13` only; `oneplus-denniz-mobile` stays `0.1-r3`. It removes the borrowed chopin audio nodes and the copied `camera_main_two@37` on i2c8 (the real TFA9874 left amplifier is at 0x37), adds the empty `audio-codec` child under `mt6359-pmic`, and enables `CONFIG_SND_SOC_MT6359=m`. No sound card, amplifier or i2c8 node is enabled. The phone was not touched; all checks below are offline or QEMU.
+R12 is the kernel package `linux-oneplus-denniz-7.3.3-r13` only; `oneplus-denniz-mobile` stays `0.1-r3`. It removes the borrowed chopin audio nodes and the copied `camera_main_two@37` on i2c8 (the real TFA9874 left amplifier is at 0x37), adds the empty `audio-codec` child under `mt6359-pmic`, and enables `CONFIG_SND_SOC_MT6359=m`. No sound card, amplifier or i2c8 node is enabled. The pre-install checks below were offline or QEMU; the phone test is recorded under "Result, 2026-12-29".
 
 | R12 host artifact | Value |
 | --- | --- |
@@ -1072,6 +1072,24 @@ cat /sys/firmware/devicetree/base/i2c8@11D04000/status 2>&1; echo
 - **Expected charge/thermal:** 18 zones (`battery-thermal` trip `40000` / hyst `3000`, 17 LVTS with `55000`/`5000` trip-charge mapped to `mp2650-charge`); 8 `idle-cpu*` cooling devices and `mp2650-charge` max 1 cur 0; `charge_behaviour` `[auto] inhibit-charge`; `0x08` reads `0x16`; no mp2650 or battery-thermal error.
 - **Expected audio:** `/proc/asound/cards` reports **no soundcards** (correct: no machine card yet); `/proc/asound/pcm` has no entries; `aplay -l` says no soundcards found; dmesg has no MT6359/codec, ALSA or I2C probe error; DT `sound` is **absent**, `pwrap@10026000/mt6359-pmic/audio-codec` **exists**, and i2c8 reads `disabled`. `/sys/bus/platform/drivers/mt6359-sound` may be absent because the module is not autoloaded and this pass allows no module load; do not `modprobe` and do not force a card. No mixer changes.
 - **Stop when:** a fastboot error, wrong/lost boot, no SSH after 3 minutes, a kernel warning/oops, any I2C/sound/MT6359 error in dmesg, a card that appears without a machine driver, temperature over the limits, missing touch, Phosh not active/enabled, renderer not `gpu`, missing cooling/policy nodes or wrong `0x08`. Then 12d.
+
+### Result, 2026-12-29
+
+**Installed, flashed and booted on the phone on 2026-12-29** (build `EXAMPLE-BUILD-ID`, kernel build `Mon Dec 28 23:01:52 UTC 2026`). Read-only boot, system and audio enumeration passed; no module load, mixer write or codec register write was done.
+
+| Check | Result |
+| --- | --- |
+| Bundle on PC and phone | `SHA256SUMS` `7afd6012…`, every file `OK` on both, `KEY OK`. All APK hashes matched the table. R11 `r11-boot.img` `f0bf037a…` |
+| Pre-install phone | R11: kernel `7.3.3-oneplus-denniz` build `Mon Dec 28 18:52:57 UTC 2026`, `7.3.3-r12` + `0.1-r3`, `/boot/boot.img` `f0bf037a…`, shell active/enabled, renderer `gpu`, touch on, 7 controllers armed, SoC 40.4 °C max, battery 30.2 °C; R11 rollback present in `/root/nord2-example-8/rollback` |
+| 12a install | Simulation and apply both listed exactly one package, `7.3.3-r12 -> 7.3.3-r13`. Afterwards `7.3.3-r13` and `0.1-r3`; touch driver `db23180b…`. `/root/nord2-example-8/rollback` kept, R12 bundle rollback present in `/root/nord2-example-10/rollback` |
+| Phone-built boot image | `/boot/boot.img` and PC copy `r12-boot.img` both `LOCAL-ARTIFACT-DIGEST`; `verify-recovery-image.py` `PASS`; partition UUIDs `SAME` as R11; unpacked kernel `1732b5e8…` matched the table |
+| 12c flash and boot | `partition-size:recovery` `8000000`; flash `OKAY`; `reboot recovery`; SSH back; `uname` `7.3.3-oneplus-denniz` `#1 SMP PREEMPT Mon Dec 28 23:01:52 UTC 2026`; `/boot/boot.img` still `6ad69bd5…` |
+| 12c display, GPU, touch | `denniz-lkfb: right half FIFO levels copied from the left half`; `card0-DSI-1`; shell active, at boot enabled, renderer `gpu`; journal `renderer gpu on /dev/dri/card0`; phoc `WLR_RENDERER=gles2`, `GSK_RENDERER=gl`; `panfrost-job` present; touch on, `edt_ft5x06` loaded, six good `54 52` reads, 7 controllers armed |
+| 12c thermal and charge | 18 zones: `battery-thermal` trip `40000`; 17 LVTS zones keep old trips plus `55000`; `mp2650-charge` max 1 cur 0 and `idle-cpu0..7` max 100 cur 0; `charge_behaviour` `[auto] inhibit-charge`; `0x08` reads `0x16`; gauge `Charging` `+30` to `+61 mA`; no mp2650 or battery-thermal error |
+| Read-only audio enumeration | `/proc/asound/cards`: `no soundcards`; `/proc/asound/pcm`: no entries; `aplay -l` and `arecord -l`: no soundcards found; `lsmod` has `snd_soc_mt8192_afe` and core ALSA only, no `snd_soc_mt6359`; dmesg has no MT6359/codec, ALSA or I2C error; `mt8192-audio` at `11210000.syscon:audio-controller` probed (`mt8192_dai_pcm_register`, 39 DAIs, no reserved memory, pre-allocating buffers); `/sys/bus/platform/drivers/mt6359-sound` absent; platform device `mt6359-sound` exists and is unbound; DT `sound` absent; DT `pwrap@10026000/mt6359-pmic/audio-codec` present; i2c8 `disabled`; `snd-soc-mt6359.ko` present in `/lib/modules/7.3.3-oneplus-denniz` with matching vermagic, not loaded (no `modprobe`, per this section); `wpctl` shows `Dummy Output` only |
+| Session limits and final state | Peak SoC 41.1 °C, battery 31.2 °C, far below 60 °C / 42 °C. No kernel warning, oops, I2C error or SSH loss; only pre-existing Wi-Fi/BT/connfem firmware-load lines. Final: R12 `7.3.3-oneplus-denniz`, Phosh active and enabled at boot, renderer `gpu`, touch on, `charge_behaviour` `[auto] inhibit-charge`, `cur_state=0`, `0x08=0x16`, gauge `Charging +53 mA`, USB/SSH up |
+
+Audio next blocker: no sound card because the MT6359 codec module is not loaded and there is still no denniz machine driver to bind the MT6893 AFE and MT6359 codec; after a machine card comes ALSA UCM, then the TFA9874 amplifier driver and its `tfa98xx.cnt` firmware for the speakers.
 
 ### 12d. Back to R11
 

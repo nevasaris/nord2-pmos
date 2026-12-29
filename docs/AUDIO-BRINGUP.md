@@ -1,9 +1,10 @@
 # Audio bring-up on the OnePlus Nord 2 5G (DN2103, denniz)
 
-Status: **offline research and the smallest safe first step; the phone was not touched.**
-No internal ALSA card exists on R11. This note records the real hardware, what the
-mainline/fork kernel and packages have, what was changed locally, and the supervised
-phone plan for after the owner builds and approves a test image.
+Status: **R12 (kernel `7.3.3-r13`) installed on the phone and read-only audio
+enumeration run on 2026-12-29; no sound card, no module load, no mixer write.**
+No internal ALSA card exists on R11 or R12. This note records the real hardware, what
+the mainline/fork kernel and packages have, what was changed locally, and the
+supervised phone plan for after the owner builds and approves a test image.
 
 ## 1. Hardware
 
@@ -101,7 +102,7 @@ enable of the chopin card would program absent/incorrect CS35L41 settings).
 
 ## 5. Supervised phone test plan (read-only first)
 
-**Not run. Phone not touched.** Do not touch/flash/reboot/install without the owner's
+**Step 1 ran read-only on R12 on 2026-12-29 (result below); steps 2 and 3 not run.** Do not touch/flash/reboot/install without the owner's
 explicit OK. Build and flash are separate approvals; this repo change only builds a
 DTB locally and on build-host.example.invalid.
 
@@ -162,6 +163,29 @@ unexpected sound or smell. For microphone capture, record 3 s with `arecord` to 
 temp file, play it back, and check speech is clear with no hum or echo; stop on noise
 or thermal rise. Do not test TFA9874 speakers until the vendor container and driver
 are in place and the owner approves a low-volume trial.
+
+### Result of the R12 read-only enumeration, 2026-12-29
+
+R12 `7.3.3-oneplus-denniz`, kernel build `Mon Dec 28 23:01:52 UTC 2026`, packages
+`7.3.3-r13` / `0.1-r3`; full session table in
+[PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 12.
+
+- `/proc/asound/cards`: `no soundcards`; `/proc/asound/pcm`: empty; `aplay -l` and
+  `arecord -l`: `no soundcards found`; `wpctl` shows only `Dummy Output`.
+- `lsmod`: `snd_soc_mt8192_afe` and core ALSA loaded; no `snd_soc_mt6359`.
+- dmesg: `mt8192-audio` at `11210000.syscon:audio-controller` probed (`39` DAIs, no
+  reserved memory, pre-allocating buffers); no MT6359/codec, ALSA or I2C error.
+- `/sys/bus/platform/devices/mt6359-sound` exists but is unbound;
+  `/sys/bus/platform/drivers/mt6359-sound` is absent. `snd-soc-mt6359.ko` is
+  installed with matching vermagic but was not loaded: section 12 allows no module
+  load and no `modprobe`.
+- DT `sound` absent, `pwrap@10026000/mt6359-pmic/audio-codec` present, i2c8 `disabled`.
+  No TFA9874 or CS35L41 node.
+
+Next blocker: a denniz machine card driver binding MT6893 AFE and MT6359 codec (and
+autoloading the codec), then ALSA UCM, then the TFA9874 amplifier driver plus its
+`tfa98xx.cnt` container for speakers. Do not enable the chopin card or route
+speakers.
 
 ### Undo
 
