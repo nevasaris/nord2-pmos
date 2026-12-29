@@ -153,8 +153,9 @@ phone test because the kernel/DTB changed.
 
 ## 5. Supervised phone test plan (read-only first)
 
-**Step 1 ran read-only on R12 on 2026-12-29 (result below); steps 2 and 3 not run.** Do not touch/flash/reboot/install without the owner's
-explicit OK. Build and flash are separate approvals; this repo change only builds a
+**Step 1 ran read-only on R12 on 2026-12-29 (result below); steps 2 and 3 not run.**
+**Phone not touched without the owner's explicit OK** for any probe, flash, reboot
+or install. Build and flash are separate approvals; this repo change only builds a
 DTB locally and on build-host.example.invalid.
 
 ### Preconditions
