@@ -1,0 +1,163 @@
+--- a/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
++++ b/arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts
+@@ -3391,6 +3391,20 @@
+ 	status = "disabled";
+ };
+ 
++/*
++ * Minimal MT6893 AFE + MT6359 codec card.  The audsys/audio-controller node
++ * already owns the AFE clock list (aud_afe_clk, aud_dac_clk, aud_adc_clk,
++ * top_mux_audio*, apll*); this node only wires the AFE platform to the PMIC
++ * codec.  No I2S3/TFA9874 amplifier, DAPM route or jack is attached.
++ */
++&{/} {
++	sound: sound {
++		compatible = "mediatek,mt6893-mt6359-denniz";
++		model = "mt6893_mt6359_denniz";
++		mediatek,platform = <&afe>;
++	};
++};
++
+ &i2c8 {
+ 	status = "disabled";
+ };
+--- a/arch/arm64/boot/dts/mediatek/mt6893.dtsi
++++ b/arch/arm64/boot/dts/mediatek/mt6893.dtsi
+@@ -6070,7 +6070,7 @@
+ 		#clock-cells = <0x01>;
+ 		phandle = <0x1c8>;
+ 
+-		audio-controller {
++		afe: audio-controller {
+ 			compatible = "mediatek,mt6893-audio";
+ 			interrupts = <0x00 0xca 0x04 0x00>;
+ 			power-domains = <&spm 0x11>;
+--- a/arch/arm64/configs/denniz_defconfig
++++ b/arch/arm64/configs/denniz_defconfig
+@@ -1058,6 +1058,7 @@
+ CONFIG_SND_SOC_MT8188_MT6359=m
+ CONFIG_SND_SOC_MT8192=m
+ CONFIG_SND_SOC_MT8192_MT6359_RT1015_RT5682=m
++CONFIG_SND_SOC_MT6893_MT6359_DENNIZ=m
+ CONFIG_SND_SOC_MT8195=m
+ CONFIG_SND_SOC_MT8195_MT6359=m
+ CONFIG_SND_SOC_MT8365=m
+--- a/sound/soc/codecs/mt6359.c
++++ b/sound/soc/codecs/mt6359.c
+@@ -2954,6 +2954,7 @@
+ module_platform_driver(mt6359_platform_driver)
+ 
+ /* Module information */
++MODULE_ALIAS("platform:mt6359-sound");
+ MODULE_DESCRIPTION("MT6359 ALSA SoC codec driver");
+ MODULE_AUTHOR("KaiChieh Chuang <kaichieh.chuang@mediatek.com>");
+ MODULE_AUTHOR("Eason Yen <eason.yen@mediatek.com>");
+--- a/sound/soc/mediatek/Kconfig
++++ b/sound/soc/mediatek/Kconfig
+@@ -310,6 +310,17 @@
+ 	  Select Y if you have such device.
+ 	  If unsure select "N".
+ 
++config SND_SOC_MT6893_MT6359_DENNIZ
++	tristate "ASoC Audio driver for MT6893 with MT6359 codec (OnePlus Nord 2 5G)"
++	depends on SND_SOC_MT8192 && MTK_PMIC_WRAP
++	select SND_SOC_MT6359
++	help
++	  This adds a minimal ASoC machine driver for the OnePlus Nord 2 5G
++	  (denniz), binding the MT6893 AFE ADDA/MTKAIF link to the MT6359 PMIC
++	  codec.  It attaches no amplifiers, I2S links or DAPM routes yet.
++	  Select Y if you have such device.
++	  If unsure select "N".
++
+ config SND_SOC_MT8192_MT6359_RT1015_RT5682
+ 	tristate "ASoC Audio driver for MT8192 with MT6359 RT1015 RT5682 codec"
+ 	depends on I2C && GPIOLIB
+--- a/sound/soc/mediatek/mt8192/Makefile
++++ b/sound/soc/mediatek/mt8192/Makefile
+@@ -15,3 +15,4 @@
+ obj-$(CONFIG_SND_SOC_MT8192_MT6359_RT1015_RT5682) += \
+ 	mt8192-mt6359-rt1015-rt5682.o
+ obj-$(CONFIG_SND_SOC_MT6893_MT6359) += mt6893-mt6359.o
++obj-$(CONFIG_SND_SOC_MT6893_MT6359_DENNIZ) += mt6893-mt6359-denniz.o
+--- /dev/null
++++ b/sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * mt6893-mt6359-denniz.c -- OnePlus Nord 2 5G (denniz) MT6359 codec card.
++ *
++ * Minimal card for the PMIC codec only.  The MT6359 is reached through the
++ * MT6893 AFE ADDA/MTKAIF interface.  No PCM front ends, DAPM routes, jack,
++ * I2S links or TFA9874 amplifiers are attached, and this driver performs no
++ * codec register accesses itself.  The card exists to bind the MT6893 AFE
++ * and the MT6359 codec and to expose the card for enumeration only.
++ */
++
++#include <linux/module.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <sound/soc.h>
++
++#include "../common/mtk-soundcard-driver.h"
++
++#define DRIVER_NAME	"mt6893_mt6359_denniz"
++#define CARD_NAME	"mt6893_mt6359_denniz"
++
++SND_SOC_DAILINK_DEFS(primary_codec,
++		     DAILINK_COMP_ARRAY(COMP_CPU("ADDA")),
++		     DAILINK_COMP_ARRAY(COMP_CODEC("mt6359-sound",
++						   "mt6359-snd-codec-aif1")),
++		     DAILINK_COMP_ARRAY(COMP_EMPTY()));
++
++static struct snd_soc_dai_link mt6893_mt6359_denniz_dai_links[] = {
++	/* Back-end only: no user PCM device is created for this card yet. */
++	{
++		.name = "Primary Codec",
++		.no_pcm = 1,
++		.ignore_suspend = 1,
++		SND_SOC_DAILINK_REG(primary_codec),
++	},
++};
++
++static struct snd_soc_card mt6893_mt6359_denniz_card = {
++	.name = CARD_NAME,
++	.driver_name = DRIVER_NAME,
++	.owner = THIS_MODULE,
++	.dai_link = mt6893_mt6359_denniz_dai_links,
++	.num_links = ARRAY_SIZE(mt6893_mt6359_denniz_dai_links),
++};
++
++static int mt6893_mt6359_denniz_soc_probe(struct mtk_soc_card_data *soc_card_data,
++					  bool legacy)
++{
++	return 0;
++}
++
++static const struct mtk_soundcard_pdata mt6893_mt6359_denniz_pdata = {
++	.card_name = CARD_NAME,
++	.card_data = &(struct mtk_platform_card_data) {
++		.card = &mt6893_mt6359_denniz_card,
++		.num_jacks = 0,
++	},
++	.soc_probe = mt6893_mt6359_denniz_soc_probe,
++};
++
++static const struct of_device_id mt6893_mt6359_denniz_dt_match[] = {
++	{ .compatible = "mediatek,mt6893-mt6359-denniz",
++	  .data = &mt6893_mt6359_denniz_pdata },
++	{ /* sentinel */ }
++};
++MODULE_DEVICE_TABLE(of, mt6893_mt6359_denniz_dt_match);
++
++static struct platform_driver mt6893_mt6359_denniz_driver = {
++	.driver = {
++		.name = DRIVER_NAME,
++		.of_match_table = mt6893_mt6359_denniz_dt_match,
++	},
++	.probe = mtk_soundcard_common_probe,
++};
++
++module_platform_driver(mt6893_mt6359_denniz_driver);
++
++MODULE_DESCRIPTION("MT6893-MT6359 ALSA SoC card for OnePlus Nord 2 5G (denniz)");
++MODULE_LICENSE("GPL v2");

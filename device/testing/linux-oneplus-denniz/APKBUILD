@@ -3,7 +3,7 @@ maintainer=""
 _flavor="oneplus-denniz"
 pkgname=linux-$_flavor
 pkgver=7.3.3
-pkgrel=13
+pkgrel=14
 pkgdesc="MT6893 kernel for OnePlus Nord 2 5G"
 url="https://github.com/MT6891-Mainline/linux"
 arch="aarch64"
@@ -26,6 +26,7 @@ source="
 	denniz-charge-limit.patch
 	denniz-charge-thermal.patch
 	denniz-audio-dt.patch
+	denniz-audio-card.patch
 	denniz_fastboot_handoff.c
 	denniz-handoff.Kbuild
 "
@@ -74,6 +75,7 @@ a13bfbca3f2295dc9185b3d016ee8e8bf6135766e6d293d93722ee393f5ca3acdf2ad3e3478d885b
 b8c60624bc411abd2fe6c66090b7542e06331eb8b34ccf6010ec9c1cdd1132c774320c3b20d4c532598bed7b7939bacb9ded09666e072634c56d030ffd2f9138  denniz-charge-limit.patch
 034dc72ebd722170f7e7b2deb05a15fc55610a694773c7708ca02eb72f9994144dddd4d2235bbd877c716bccf62d7c225cdb52e304e9feaaab68464858ba078e  denniz-charge-thermal.patch
 351c1d1e4f9a54318430614fc2d8aff3d237f95724b345032543c2db2e9fbaf33de201faeb21470dcacb85f4e7c47d7377772568aef959e0b7efde290f92bb15  denniz-audio-dt.patch
+fb0b62cb80509c8bfd46dbdff3289c7240af4ef3564a6c7e0c56ed38aafc71183485044a5cf7205879e5a187e54623a939fee4654a7cd63258638886790fbbda  denniz-audio-card.patch
 136f47472f95c78647329684dd60e4ac4a79766576b76c9f2b532b52ccd7b5d6c5396ddca9e98b7b9cced0f9106fd8f2634eb3d46cfd28d38f749e419c689ded  denniz_fastboot_handoff.c
 1d50b98ac8b28fb3ede855f9a8e52537dab3ad93db14754c02d9014028b9e32f60b5d3ef2d59bba10b6b5c283fb59a9ad32e4e14ebe13a4f41f0a47d7e377bb6  denniz-handoff.Kbuild
 "

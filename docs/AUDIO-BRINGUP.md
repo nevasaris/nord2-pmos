@@ -2,8 +2,11 @@
 
 Status: **R12 (kernel `7.3.3-r13`) installed on the phone and read-only audio
 enumeration run on 2026-12-29; no sound card, no module load, no mixer write.**
-No internal ALSA card exists on R11 or R12. This note records the real hardware, what
-the mainline/fork kernel and packages have, what was changed locally, and the
+Next offline change: **R13 candidate** (kernel package `7.3.3-r14`,
+`denniz-audio-card.patch`) adds a minimal denniz MT6359 machine card and codec
+modalias autoload; it is compiled offline only. **Phone not touched.** No internal
+ALSA card exists on R11 or R12. This note records the real hardware, what the
+mainline/fork kernel and packages have, what was changed locally, and the
 supervised phone plan for after the owner builds and approves a test image.
 
 ## 1. Hardware
@@ -84,6 +87,55 @@ mainline sources:
 Why this is the smallest safe step: it is a DT/defconfig correction validated by
 compiling the DTB, touches no bus or amplifier, and removes a real hazard (a future
 enable of the chopin card would program absent/incorrect CS35L41 settings).
+
+### R13 candidate: minimal MT6359 card and codec autoload (implemented locally, not installed)
+
+`denniz-audio-card.patch` adds the smallest card that can bind the MT6893 AFE to
+the MT6359 codec without touching any amplifier or audio pin:
+
+- **Machine driver** `sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c`
+  (`CONFIG_SND_SOC_MT6893_MT6359_DENNIZ=m`, depends on `SND_SOC_MT8192 &&
+  MTK_PMIC_WRAP`, selects `SND_SOC_MT6359`): one backend DAI link `Primary Codec`
+  with CPU DAI `ADDA` and codec `mt6359-sound` DAI `mt6359-snd-codec-aif1`.
+  It reuses `mtk_soundcard_common_probe` and the MT8192 card pattern, but defines
+  no front-end PCM, no DAPM routes, no jack, no I2S3/TFA9874/FSA4480 node, no
+  pinctrl changes and no codec or AFE register accesses. There is **no user PCM**
+  in this step; the BE-only link is an internal PCM, so userspace cannot start
+  playback.
+- **DT** (`mt6893-oneplus-denniz.dts` and the `afe: audio-controller` label in
+  `mt6893.dtsi`): root `sound` node with compatible
+  `mediatek,mt6893-mt6359-denniz`, `model = "mt6893_mt6359_denniz"` and
+  `mediatek,platform = <&afe>`. The AFE node already owns the MT6893 audsys
+  clock list (`aud_afe_clk`, `aud_dac_clk`, `aud_adc_clk`, `aud_adda6_adc_clk`,
+  `top_mux_audio*`, `apll*`); the sound node adds no clocks and no pinctrl states.
+  The existing PMIC `audio-codec` child stays, and i2c8 stays disabled.
+- **Autoload by bus modalias**: `mt6359.c` gets
+  `MODULE_ALIAS("platform:mt6359-sound")`, matching the platform modalias of the
+  MT6359 MFD cell (`platform:mt6359-sound` on `/sys/bus/platform/devices/`); the
+  card driver has an OF match table and `MODULE_DEVICE_TABLE(of, ...)` matching
+  the DT compatible. No `/etc/modules-load.d` entry or package change is added.
+  If coldplug does not load the modules on the phone, the next small change is a
+  mobile-package `modules-load.d` entry; it is not claimed proven until tested.
+- **Codec probe caveat**: binding the card runs the upstream
+  `mt6359_codec_probe()` init sequence, which writes the codec's standard init
+  registers (clock buffer, GPIO mode, short-circuit protection disable, ZCD) as
+  on every MT6359 board. This card performs no register writes and sets no DAPM
+  route, so DAC/HP/lineout outputs and all amplifiers remain off and silent.
+
+Not reused: the chopin `mediatek,mt6893-mt6359` card (wrong CS35L41/i2c6
+hardware), the MT8192/MT8195 RT/CS35L41 machine drivers (hardwired extra codecs),
+and ASoC `simple-card`/`audio-graph-card` (MTK AFE cards use the
+`mtk-soundcard-driver`/DPCM helpers and this keeps the first step minimal).
+
+Offline checks done in a new build-host.example.invalid directory (`~/nord2-work/audio-card-build`): all
+patches apply; `denniz_defconfig`, `olddefconfig`, `mt6893-mt6359-denniz.o`,
+`mt6359.o` and the denniz DTB compile with no error and no new DT warning from
+the sound node; the decompiled DTB sound node has the expected compatible/model
+and `mediatek,platform = <0x282>` pointing at `/syscon@11210000/audio-controller`;
+`mt6359.o` contains `alias=platform:mt6359-sound` and the card object contains
+the compatible and codec DAI strings. `make test` passes. Not done: `make verify`,
+QEMU, package build or any phone contact. `make verify` remains required before a
+phone test because the kernel/DTB changed.
 
 ### Next steps after this commit (not implemented)
 
@@ -189,12 +241,90 @@ speakers.
 
 ### Undo
 
-- If the new image does not boot or misbehaves: restore the saved R11
+- If the new image does not boot or misbehaves: restore the saved R12/R11
   `recovery`/boot image using the existing rollback procedure; do not rely on a plain
   reboot.
-- If a later package change is the cause: use the existing package rollback (R11
-  `linux-oneplus-denniz=7.3.3-r12`, mobile `0.1-r3`), then flash the saved R11 kernel
-  image if the DT was changed. Keep the phone attended and cool.
+- If a later package change is the cause: use the existing package rollback (R12
+  `linux-oneplus-denniz=7.3.3-r13`, mobile `0.1-r3`; or R11
+  `linux-oneplus-denniz=7.3.3-r12`), then flash the saved recovery/boot image if the
+  DT was changed. Keep the phone attended and cool.
+
+## 6. R13 candidate supervised phone test plan (read-only card enumeration)
+
+**Phone not touched by this offline change.** This plan needs separate owner OK for
+a test image build, `make verify` and any phone interaction. Start cool (< 40 °C SoC,
+< 35 °C battery), out of its case, attended, on a non-flammable surface.
+
+**Stop limits: any SoC zone ≥ 60 °C or battery ≥ 42 °C**, +10 °C from start,
+> 5 °C/s rise, unreadable/frozen sensor for 10 s, SSH loss over 15 s, any kernel
+warning/oops, any I2C/PMIC/codec error, log flood, unexpected reset, or swelling,
+smell or unusual heat. On any stop: **do not write**, unplug USB first (poweroff does
+not cut power on this phone), and use the established bootloader/recovery route;
+never a plain `reboot`.
+
+### 6a. Read-only card, module and DT enumeration (no writes, no module load)
+
+After boot of an owner-approved image with `denniz-audio-card.patch`:
+
+```sh
+uname -r
+apk info -v 2>/dev/null | grep -E 'linux-oneplus-denniz|oneplus-denniz-mobile'
+cat /proc/asound/cards
+cat /proc/asound/pcm
+aplay -l
+arecord -l
+lsmod | grep -E 'snd|mt6359|mt6893'
+cat /sys/bus/platform/devices/mt6359-sound/modalias 2>&1
+ls -l /sys/bus/platform/drivers/mt6359-sound 2>&1
+ls -l /sys/bus/platform/drivers/mt6893_mt6359_denniz 2>&1
+ls /sys/firmware/devicetree/base/sound 2>&1
+cat /sys/firmware/devicetree/base/sound/compatible 2>&1; echo
+ls /sys/firmware/devicetree/base/pwrap@10026000/mt6359-pmic/audio-codec 2>&1
+cat /sys/firmware/devicetree/base/i2c8@11D04000/status 2>&1; echo
+dmesg | grep -iE 'snd|sound|audio|mt6359|mt6893|afe|asoc'
+for z in /sys/class/thermal/thermal_zone*; do
+    printf '%s %s temp=' "$z" "$(cat "$z/type")"; cat "$z/temp"
+done
+```
+
+Expected: kernel `7.3.3-oneplus-denniz` package `7.3.3-r14` (mobile `0.1-r3`);
+`/proc/asound/cards` lists `mt6893_mt6359_d` (or the card name
+`mt6893_mt6359_denniz`); `/proc/asound/pcm` has no user playback/capture entry and
+`aplay -l`/`arecord -l` show no playback/capture devices (only the internal BE
+link exists); `lsmod` has `snd_soc_mt6359` and `mt6893_mt6359_denniz` (along with
+`mt8192_afe`/core ALSA) loaded through their bus modalias without a forced module
+load; `modalias` reads `platform:mt6359-sound`; both platform drivers are bound;
+DT `sound` exists with compatible `mediatek,mt6893-mt6359-denniz` and the
+`audio-codec` child exists; i2c8 is `disabled`; dmesg has no I2C/PMIC/codec/ASoC
+error and no amplifier message. If the modules did not autoload, record the modalias
+and `dmesg` and stop; do not force-load anything in this pass. Record temperatures
+throughout and stop at 60 °C SoC / 42 °C battery.
+
+### 6b. Mixer read only (if the card exists)
+
+```sh
+amixer -c 0 contents
+```
+
+Only read controls; do not change any mixer value and do not start playback. With no
+user PCM no stream can be started in this step.
+
+### 6c. Not in this pass
+
+No speaker, headphone, microphone, `aplay`, `arecord`, I2C bus enable, TFA9874 or
+FSA4480 test. The TFA9874 needs its vendor driver plus `tfa98xx.cnt` container; the
+MTKAIF protocol/calibration and ALSA UCM are later steps. If any write, module load,
+reboot or flash is needed, stop and get separate owner approval.
+
+### 6d. Rollback
+
+- Package rollback: restore `linux-oneplus-denniz=7.3.3-r13` (R12) and
+  `oneplus-denniz-mobile=0.1-r3` using the existing apk rollback procedure; keep the
+  R12 package/recovery hashes from
+  [PHONE-TEST-CHECKLIST.md](PHONE-TEST-CHECKLIST.md) section 12.
+- If boot fails, restore the saved R12/R11 recovery image with the existing
+  fastboot/recovery procedure; never a plain `reboot`. Keep the phone cool and
+  attended.
 
 [opr]: https://github.com/OnePlusOSS/android_kernel_oneplus_mt6893/tree/LOCAL-ARTIFACT-DIGEST
 [opt]: https://github.com/OnePlusOSS/android_vendor_mediatek_kernel_modules_mt6893/tree/LOCAL-ARTIFACT-DIGEST

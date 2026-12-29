@@ -14,30 +14,47 @@ import unittest
 REPO = Path(__file__).resolve().parent.parent
 PACKAGE = REPO / "device/testing/linux-oneplus-denniz"
 PATCH = PACKAGE / "denniz-audio-dt.patch"
+CARD_PATCH = PACKAGE / "denniz-audio-card.patch"
 DTS = "arch/arm64/boot/dts/mediatek/mt6893-oneplus-denniz.dts"
+DTSI = "arch/arm64/boot/dts/mediatek/mt6893.dtsi"
 DEFCONFIG = "arch/arm64/configs/denniz_defconfig"
+CODEC = "sound/soc/codecs/mt6359.c"
+KCONFIG = "sound/soc/mediatek/Kconfig"
+MT8192_MAKEFILE = "sound/soc/mediatek/mt8192/Makefile"
+CARD_DRIVER = "sound/soc/mediatek/mt8192/mt6893-mt6359-denniz.c"
 DOC = REPO / "docs/AUDIO-BRINGUP.md"
 
 
-def section(path: str) -> str:
-    text = PATCH.read_text()
-    match = re.search(rf"(?ms)^--- a/{re.escape(path)}(?:[^\n]*)\n.*?(?=^--- a/|\Z)", text)
+def section(path: str, patch: Path = PATCH) -> str:
+    text = patch.read_text()
+    match = re.search(rf"(?ms)^--- (?:a/)?{re.escape(path)}(?:[^\n]*)\n.*?(?=^--- |\Z)", text)
     if not match:
         raise AssertionError(f"missing patch section for {path}")
     return match.group()
 
 
-def added(path: str) -> str:
+def added(path: str, patch: Path = PATCH) -> str:
     return "".join(
-        line[1:] for line in section(path).splitlines(True)
+        line[1:] for line in section(path, patch).splitlines(True)
         if line.startswith("+") and not line.startswith("+++")
     )
 
 
-def removed(path: str) -> str:
+def removed(path: str, patch: Path = PATCH) -> str:
     return "".join(
-        line[1:] for line in section(path).splitlines(True)
+        line[1:] for line in section(path, patch).splitlines(True)
         if line.startswith("-") and not line.startswith("---")
+    )
+
+
+def new_file(path: str, patch: Path = CARD_PATCH) -> str:
+    text = patch.read_text()
+    match = re.search(rf"(?ms)^--- /dev/null\n\+\+\+ b/{re.escape(path)}\n(.*?)(?=^--- |\Z)", text)
+    if not match:
+        raise AssertionError(f"missing new file section for {path}")
+    return "".join(
+        line[1:] for line in match.group(1).splitlines(True)
+        if line.startswith("+") and not line.startswith("+++")
     )
 
 
@@ -49,7 +66,7 @@ class AudioPatchTests(unittest.TestCase):
         self.assertIn(f"{digest}  denniz-audio-dt.patch\n", recipe)
         self.assertLess(recipe.index("denniz-charge-thermal.patch\n"),
                         recipe.index("denniz-audio-dt.patch\n"))
-        self.assertIn("pkgrel=13\n", recipe)
+        self.assertIn("pkgrel=14\n", recipe)
 
     def test_patch_touches_only_board_dts_and_defconfig(self):
         headers = re.findall(r"^--- a/([^\t\n]+)", PATCH.read_text(), re.MULTILINE)
@@ -102,6 +119,74 @@ class AudioPatchTests(unittest.TestCase):
         self.assertNotIn("MT6359_ACCDET", cfg_added)
 
 
+class AudioCardPatchTests(unittest.TestCase):
+    def test_card_patch_is_packaged_after_audio_dt(self):
+        recipe = (PACKAGE / "APKBUILD").read_text()
+        self.assertIn("\tdenniz-audio-card.patch\n", recipe)
+        digest = hashlib.sha512(CARD_PATCH.read_bytes()).hexdigest()
+        self.assertIn(f"{digest}  denniz-audio-card.patch\n", recipe)
+        self.assertLess(recipe.index("denniz-audio-dt.patch\n"),
+                        recipe.index("denniz-audio-card.patch\n"))
+
+    def test_card_patch_touches_only_the_card_files(self):
+        headers = re.findall(r"^--- (?:a/)?(\S+)", CARD_PATCH.read_text(), re.MULTILINE)
+        self.assertEqual(headers, [DTS, DTSI, DEFCONFIG, CODEC, KCONFIG, MT8192_MAKEFILE, "/dev/null"])
+        self.assertTrue(new_file(CARD_DRIVER).strip())
+
+    def test_minimal_machine_driver_binds_adda_to_the_mt6359_codec(self):
+        source = new_file(CARD_DRIVER)
+        self.assertIn('COMP_CPU("ADDA")', source)
+        self.assertIn('COMP_CODEC("mt6359-sound",', source)
+        self.assertIn('"mt6359-snd-codec-aif1"', source)
+        self.assertIn('compatible = "mediatek,mt6893-mt6359-denniz"', source)
+        self.assertIn("MODULE_DEVICE_TABLE(of, mt6893_mt6359_denniz_dt_match)", source)
+        self.assertIn(".probe = mtk_soundcard_common_probe", source)
+        # One backend link only: no user PCM front end is exposed yet.
+        self.assertIn(".no_pcm = 1", source)
+        self.assertEqual(source.count("SND_SOC_DAILINK_DEFS("), 1)
+        self.assertNotIn("COMP_CPU(\"DL", source)
+        self.assertNotIn("COMP_CPU(\"UL", source)
+        self.assertNotIn("SND_SOC_DAPM", source)
+        self.assertNotIn("audio-routing", source)
+
+    def test_machine_driver_does_not_touch_amplifiers_or_registers(self):
+        source = new_file(CARD_DRIVER)
+        for forbidden in (
+            "regmap", "snd_soc_component_write", "snd_soc_component_update_bits",
+            "snd_soc_dai_set_", "mt6359_set_", "mt6359_mtkaif_",
+            "mt8192_afe_gpio", "tfa98", "cs35l41", "I2S3", "fsa4480",
+            "sound-dai", "dapm_routes", "snd_soc_jack",
+        ):
+            self.assertNotIn(forbidden, source)
+
+    def test_dt_sound_node_wires_afe_to_the_codec_only(self):
+        board = re.sub(r"/\*.*?\*/", "", added(DTS, CARD_PATCH), flags=re.S)
+        self.assertIn('compatible = "mediatek,mt6893-mt6359-denniz"', board)
+        self.assertIn('model = "mt6893_mt6359_denniz"', board)
+        self.assertIn('mediatek,platform = <&afe>;', board)
+        self.assertNotIn("sound-dai", board)
+        self.assertNotIn("pinctrl", board)
+        self.assertNotIn("tfa98", board)
+        self.assertNotIn("i2s", board.lower())
+        self.assertNotIn("i2c8", board)
+        self.assertIn("afe: audio-controller {", added(DTSI, CARD_PATCH))
+        # The AFE node still owns all clocks; the sound node adds none.
+        self.assertNotIn("clocks", board)
+        self.assertNotIn("assigned-clocks", board)
+
+    def test_codec_and_card_autoload_through_their_bus_modalias(self):
+        self.assertIn('MODULE_ALIAS("platform:mt6359-sound");', added(CODEC, CARD_PATCH))
+        source = new_file(CARD_DRIVER)
+        self.assertIn('#include <linux/of.h>', source)
+        self.assertIn("MODULE_DEVICE_TABLE(of,", source)
+        self.assertIn("CONFIG_SND_SOC_MT6893_MT6359_DENNIZ=m", added(DEFCONFIG, CARD_PATCH))
+        kconfig = added(KCONFIG, CARD_PATCH)
+        self.assertIn("config SND_SOC_MT6893_MT6359_DENNIZ", kconfig)
+        self.assertIn("select SND_SOC_MT6359", kconfig)
+        self.assertIn("depends on SND_SOC_MT8192 && MTK_PMIC_WRAP", kconfig)
+        self.assertIn("mt6893-mt6359-denniz.o", added(MT8192_MAKEFILE, CARD_PATCH))
+
+
 class AudioDocTests(unittest.TestCase):
     def test_document_has_hardware_evidence_and_limits(self):
         text = DOC.read_text()
@@ -140,6 +225,22 @@ class AudioDocTests(unittest.TestCase):
         first = text.split("### Step 2", 1)[0]
         for dangerous in ("apk add", "fastboot flash", "systemctl reboot", "modprobe", "i2cdetect"):
             self.assertNotIn(dangerous, first)
+
+    def test_document_records_the_card_step_and_autoload(self):
+        text = DOC.read_text()
+        for marker in (
+            "R13",
+            "denniz-audio-card",
+            "mt6893-mt6359-denniz",
+            "mt6359-snd-codec-aif1",
+            "platform:mt6359-sound",
+            "ADDA",
+            "no user PCM",
+            "rollback",
+            "60 °C",
+            "42 °C",
+        ):
+            self.assertIn(marker, text)
 
 
 if __name__ == "__main__":
