@@ -12,6 +12,7 @@ die() { echo "STOP: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || die "run this with sudo"; }
 
 # Sets SOC, SOC_ZONE, BATTERY (millidegrees, empty when unreadable) and ZONES (readable SoC zones).
+# SoC zones are the 17 LVTS zones of mt6893-lvts.dtsi, by name. Others, such as battery-thermal, are ignored.
 read_temps() {
 	SOC='' SOC_ZONE='' BATTERY='' ZONES=0
 	for _z in "$SYS"/class/thermal/thermal_zone*; do
@@ -20,7 +21,7 @@ read_temps() {
 		_n=$(cat "$_z/type" 2>/dev/null)
 		case "$_n" in
 			bq28z610*) BATTERY=$_t ;;
-			*)
+			cpu-[bl][0-3]-thermal|[gv]pu[01]-thermal|infra-thermal|cam-thermal|md[0-2]-thermal)
 				ZONES=$((ZONES + 1))
 				if [ -z "$SOC" ] || [ "$_t" -gt "$SOC" ]; then SOC=$_t SOC_ZONE=$_n; fi ;;
 		esac

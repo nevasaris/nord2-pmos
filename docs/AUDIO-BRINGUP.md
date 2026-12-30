@@ -1,5 +1,40 @@
 # Audio bring-up on the OnePlus Nord 2 5G (DN2103, denniz)
 
+## R21 audio recovery — offline development
+
+The last [phone trial](PHONE-TEST-CHECKLIST.md#L2649) ran R20. The staged
+`oneplus-denniz-mobile 0.1-r9` adds `denniz-audio` for the desktop user.
+It plays no sound. Close playback and recording apps first. Neither command
+runs at login. There is no background enforcement of a volume limit.
+
+| Command | When to use it |
+| --- | --- |
+| `denniz-audio migrate` | Only if the R19 test left the built-in card on `off` and you want to enable it. Selects the available `Speaker` profile, checks it stays selected at idle, then runs the volume check. An already selected `Speaker` is left alone. |
+| `denniz-audio volume` | After playback, or before using an already active Speaker profile. Waits for the named sink to suspend, lowers equal stereo levels above 26214 (40%) and leaves quieter levels alone. |
+
+The volume check samples five times at two-second intervals and allows up to
+three attempts if the reading drifts. Stop on any error. Inspect the profile,
+sink state and both channels before further playback. A profile change can
+succeed even if a later check fails. The checks and writes are separate
+operations, so avoid concurrent volume changes. The cause of the [R20 jump
+to 100%](PHONE-TEST-CHECKLIST.md#L2676) remains unresolved.
+
+The Phosh session uses a runtime autostart mask when no personal login-sound
+entry exists. It preserves an existing mask, including R20's. A personal
+entry without `Hidden=true` in its Desktop Entry section blocks Phosh startup
+with a diagnostic. Check the file before upgrading. No personal file is
+rewritten or removed.
+
+**Evidence and remaining checks.** The profile parser recognized the archived
+R20 off and Speaker card reports. With a simulated card and a real isolated
+PipeWire null sink, the volume command lowered 65536 to 26214 and verified
+idle readback. Before phone use, build the package and run the QEMU upgrade
+and boot checks. A separately approved phone test must confirm silent login,
+the expected Speaker/Mic defaults after a restart, volume after idle and both
+amplifiers powered down. Avoid the old 100% test sequence.
+
+## Earlier bring-up records
+
 Status: **R14 is installed and booted on the phone (2026-12-29): kernel
 `7.3.3-r15`, mobile `0.1-r4`, `Playback_1`/`Capture_1` enumerate, UCM parses and
 applies, and the 1 s mute-only playback opened cleanly with all output muxes

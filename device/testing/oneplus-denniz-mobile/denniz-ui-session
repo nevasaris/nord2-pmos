@@ -9,12 +9,23 @@ export WLR_DRM_DEVICES="$card" WLR_BACKENDS=drm,libinput
 export G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=/usr/share/denniz/display-panels
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=Phosh:GNOME MOZ_ENABLE_WAYLAND=1
 
-# The GNOME login-sound autostart matches XDG_CURRENT_DESKTOP=Phosh:GNOME and
-# would play through the now-available sound card. Mask it for this session.
-autostart="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
-mkdir -p "$autostart" &&
-	printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Login Sound' 'Hidden=true' \
-		> "$autostart/libcanberra-login-sound.desktop"
+# Mask the system login sound for Phosh only. A per-user entry takes
+# precedence, so check it without replacing the user's settings.
+entry=libcanberra-login-sound.desktop
+personal=${XDG_CONFIG_HOME:-$HOME/.config}/autostart/$entry
+session_config=${XDG_RUNTIME_DIR:?}/denniz/config
+if [ -e "$personal" ] || [ -L "$personal" ]; then
+	[ -f "$personal" ] && awk '
+		/^\[/ { desktop = ($0 == "[Desktop Entry]") }
+		desktop && /^Hidden=/ { hidden = ($0 == "Hidden=true") }
+		END { exit !hidden }
+	' "$personal" || die "login sound is not masked in $personal (file left unchanged)"
+else
+	mkdir -p "$session_config/autostart" &&
+		printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Login Sound' 'Hidden=true' \
+			> "$session_config/autostart/$entry" || die "cannot mask login sound"
+	export XDG_CONFIG_DIRS="$session_config:${XDG_CONFIG_DIRS:-/etc/xdg}"
+fi
 
 case "$RENDERER" in
 	software)

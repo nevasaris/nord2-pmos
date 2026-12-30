@@ -355,7 +355,7 @@ class AudioMicPatchTests(unittest.TestCase):
 class AudioUcmTests(unittest.TestCase):
     def test_mobile_package_installs_ucm_files(self):
         recipe = (MOBILE / "APKBUILD").read_text()
-        self.assertIn("pkgrel=8\n", recipe)
+        self.assertIn("pkgrel=9\n", recipe)
         self.assertIn("\talsa-ucm-conf\n", recipe)
         for name in (UCM_MAIN.name, UCM_HIFI.name, UCM_SPEAKER.name):
             self.assertIn(f"\t{name}\n", recipe)

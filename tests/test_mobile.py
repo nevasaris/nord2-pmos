@@ -22,6 +22,9 @@ TESTING = REPO / "device/testing"
 MOBILE = TESTING / "oneplus-denniz-mobile"
 AREA = TESTING / "linux-oneplus-denniz/denniz-usable-area.patch"
 FIFO = TESTING / "linux-oneplus-denniz/denniz-display-fifo.patch"
+SOC_ZONES = [f"{name}-thermal" for name in (
+    "cpu-b0", "cpu-b1", "cpu-b2", "cpu-b3", "cpu-l0", "cpu-l1", "cpu-l2", "cpu-l3",
+    "vpu0", "vpu1", "gpu0", "gpu1", "infra", "cam", "md0", "md1", "md2")]
 
 
 def added(patch: Path) -> str:
@@ -218,9 +221,10 @@ class ToolTests(unittest.TestCase):
         for tool in ("systemctl", "modprobe"):
             self.command(tool, f'echo "{tool} $*" >> {self.calls}')
         self.command("id", "echo 0")
-        for i in range(17):
-            self.zone(i, f"soc{i}-thermal", 31000)
+        for i, name in enumerate(SOC_ZONES):
+            self.zone(i, name, 31000)
         self.zone(17, "bq28z610-0", 26000)
+        self.zone(18, "battery-thermal", 26000)
         self.lvts([3, 4])
         hz = self.sys / "module/denniz_lkfb/parameters/hz"
         hz.parent.mkdir(parents=True)
@@ -271,21 +275,37 @@ class ToolTests(unittest.TestCase):
         connector.mkdir()
         script = self.tmp / "session"
         script.write_text((MOBILE / "denniz-ui-session").read_text().replace("exec /usr/bin/phoc", "env; : phoc"))
-        for name in ("DSI-1", "Unknown-1"):  # kernel package r9, and older ones
-            connector = connector.rename(connector.with_name(f"card0-{name}"))
-            result = subprocess.run(["sh", script], capture_output=True, text=True, timeout=30, env=dict(
+        def launch():
+            return subprocess.run(["sh", script], capture_output=True, text=True, timeout=30, env=dict(
                 os.environ, DENNIZ_SYS=str(self.sys), DENNIZ_LIB=str(MOBILE / "denniz-lib.sh"),
                 DENNIZ_CONF=str(MOBILE / "mobile.conf"), XDG_RUNTIME_DIR=str(run),
-                XDG_CONFIG_HOME=str(self.tmp / "config")))
+                XDG_CONFIG_DIRS="/custom:/etc/xdg", XDG_CONFIG_HOME=str(self.tmp / "config")))
+
+        personal = self.tmp / "config/autostart/libcanberra-login-sound.desktop"
+        for name in ("DSI-1", "Unknown-1"):
+            connector = connector.rename(connector.with_name(f"card0-{name}"))
+            result = launch()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"[output:{name}]\nscale = 2\n", (run / "denniz/phoc.ini").read_text())
-            mask = self.tmp / "config/autostart/libcanberra-login-sound.desktop"
+            self.assertFalse(personal.exists())
+            self.assertIn(f"XDG_CONFIG_DIRS={run}/denniz/config:/custom:/etc/xdg", result.stdout)
+            mask = run / "denniz/config/autostart/libcanberra-login-sound.desktop"
             self.assertIn("Hidden=true\n", mask.read_text())
         folder = re.search(r"^G_RESOURCE_OVERLAYS=/mobi/phosh/gmobile/devices/display-panels=(.*)$",
                            result.stdout, re.M).group(1)
         self.assertIn(f'"$pkgdir{folder}/oneplus,denniz.json"', (MOBILE / "APKBUILD").read_text())
         panel = json.loads((MOBILE / "oneplus-denniz-panel.json").read_text())
         self.assertEqual((panel["x-res"], panel["y-res"], panel["border-radius"]), (1080, 1680, 115))
+
+        personal.parent.mkdir(parents=True)
+        for hidden, expected in (("true", 0), ("false", 1)):
+            original = f"[Desktop Entry]\nName=Personal\nHidden={hidden}\n"
+            personal.write_text(original)
+            result = launch()
+            self.assertEqual(result.returncode, expected, result.stderr)
+            self.assertEqual(personal.read_text(), original)
+            if expected:
+                self.assertIn("login sound is not masked", result.stderr)
 
     def test_guard_leaves_a_cool_phone_alone(self):
         result = self.run_tool("denniz-guard", DENNIZ_ONCE="1")
@@ -301,7 +321,7 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(self.hz.read_text(), "2\n")
 
     def test_guard_stops_at_the_limits(self):
-        for index, name, value in ((3, "soc3-thermal", 60000), (17, "bq28z610-0", 42000)):
+        for index, name, value in ((3, SOC_ZONES[3], 60000), (17, "bq28z610-0", 42000)):
             with self.subTest(name):
                 self.calls.unlink(missing_ok=True)
                 self.zone(index, name, value)
@@ -317,6 +337,37 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout.count("battery temperature unreadable"), 5)
         self.assertIn("stop --no-block", self.called())
+
+    def test_soc_zone_names_match_the_device_tree(self):
+        text = added(TESTING / "linux-oneplus-denniz/denniz.patch")
+        zones = re.findall(r"^\t\t([\w-]+) \{\n(?:\t\t\t.*\n|\n)*?\t\t\tthermal-sensors = <&lvts_(?:mcu|ap) ", text, re.M)
+        self.assertEqual(sorted(zones), sorted(SOC_ZONES))
+        result = self.run_tool("denniz-guard", DENNIZ_ONCE="1")
+        self.assertIn("(cpu-b0-thermal, 17 zones), battery 26000 mC", result.stdout)
+
+    def test_only_soc_zones_count_towards_the_minimum(self):
+        self.command("sleep", "exit 0")
+        # Hot, so that using one as a SoC temperature would show too.
+        for index, name in enumerate(("pmic-thermal", "wifi-thermal", "gpu2-thermal", "cpu-b4-thermal", ""), 19):
+            self.zone(index, name, 90000)
+        thermal = self.sys / "class/thermal"
+        (thermal / "thermal_zone15/temp").unlink()
+        self.zone(16, SOC_ZONES[16], "")
+        result = self.run_tool("denniz-guard", DENNIZ_ONCE="1")
+        self.assertEqual((result.returncode, self.called()), (0, ""), result.stderr)
+        self.assertEqual(result.stdout, "SoC 31000 mC (cpu-b0-thermal, 15 zones), battery 26000 mC\n")
+
+        (thermal / "thermal_zone14/temp").unlink()
+        result = self.run_tool("denniz-guard")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.count("only 14 SoC zones readable"), 5)
+        self.assertIn("stop --no-block", self.called())
+
+    def test_battery_zone_does_not_replace_the_gauge(self):
+        (self.sys / "class/thermal/thermal_zone17/temp").unlink()
+        result = self.run_tool("denniz-guard", DENNIZ_ONCE="1")
+        self.assertIn("battery temperature unreadable", result.stdout)
+        self.assertIn("17 zones), battery ? mC", result.stdout)
 
     def test_shell_start_is_gated(self):
         result = self.run_tool("denniz-ui", "start")

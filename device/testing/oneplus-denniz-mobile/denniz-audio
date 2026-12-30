@@ -1,0 +1,155 @@
+#!/bin/sh
+# User-invoked audio repair for the built-in sound card of this phone. Never run it at login:
+# it would override the user's own choices. It plays nothing and touches no other card or sink.
+# Background: PHONE-TEST-CHECKLIST.md 24c (stale "off" profile) and 24d (volume back at 100 %).
+set -u
+export LC_ALL=C
+unset PULSE_SERVER			# only the local session's server
+
+CARD=alsa_card.platform-sound
+SINK=alsa_output.platform-sound.Speaker__Speaker__sink
+CAP=26214				# 40 %
+WAIT=30					# seconds for the sink to suspend
+CHECKS=5 INTERVAL=2			# the result must hold this many readings, this far apart
+ATTEMPTS=3
+
+say() { echo "$*"; }
+die() { echo "STOP: $*" >&2; exit 1; }
+pa() { timeout 5 pactl "$@"; }
+
+usage() {
+	cat >&2 <<-EOF
+	Usage: denniz-audio migrate | volume     (as the desktop user, not root)
+	  migrate  switch the built-in card from the stale "off" profile to "Speaker", then check volume
+	  volume   after playback: wait for idle, then lower the speaker to 40 % if it is higher
+	EOF
+	exit 2
+}
+
+no_streams() {
+	for _kind in sink-inputs source-outputs; do
+		_out=$(pa list short "$_kind") || die "cannot list $_kind"
+		[ -z "$_out" ] || die "audio stream open ($_kind); close all audio apps first"
+	done
+}
+
+# Sets PROFILE (active) and READY (yes when Speaker can be selected).
+read_card() {
+	_out=$(pa list cards) || die "cannot list cards"
+	_out=$(printf '%s\n' "$_out" | awk -v want="$CARD" '
+		/^Card #/ { here = 0 }
+		/^\tName: / { here = ($2 == want); found += here }
+		here && /^\t\tSpeaker: .*available: yes\)$/ { ready = "yes" }
+		here && /^\tActive Profile: / { sub(/^\tActive Profile: /, ""); profile = $0 }
+		END {
+			if (found != 1 || profile == "") exit 1
+			if (ready == "") ready = "no"
+			print ready " " profile
+		}') || die "card $CARD missing or unreadable"
+	READY=${_out%% *} PROFILE=${_out#* }
+}
+
+# Sets SINK_STATE. A sink that is not there yet is "absent".
+read_sink() {
+	_out=$(pa list short sinks) || die "cannot list sinks"
+	SINK_STATE=$(printf '%s\n' "$_out" | awk -F '\t' -v want="$SINK" '
+		$2 == want { found++; state = $NF }
+		END { if (found > 1) exit 1; print (found ? state : "absent") }') || die "sink $SINK is listed twice"
+	case "$SINK_STATE" in
+		RUNNING|IDLE|SUSPENDED|absent) ;;
+		*) die "bad sink state: $SINK_STATE" ;;
+	esac
+}
+
+# Sets VOLUME. Both channels must be readable and equal: one value could raise the quieter one.
+read_volume() {
+	_out=$(pa get-sink-volume "$SINK") || die "cannot read the volume"
+	VOLUME=$(printf '%s\n' "$_out" | awk '
+		/^Volume: / {
+			lines++
+			sub(/^Volume: /, "")
+			n = split($0, channel, ",")
+			for (i = 1; i <= n; i++) {
+				if (channel[i] !~ /^ *[a-z0-9-]+: +[0-9]+ +\/ +[0-9]+% /) bad = 1
+				split(channel[i], word, " ")
+				if (i == 1) first = word[2]
+				if (word[2] != first || length(word[2]) > 6) bad = 1
+			}
+		}
+		END { if (lines != 1 || n != 2 || bad) exit 1; print first }') ||
+		die "bad or unequal volume reading: $_out"
+}
+
+wait_suspended() {
+	_left=$WAIT
+	while :; do
+		no_streams
+		read_sink
+		[ "$SINK_STATE" = SUSPENDED ] && return
+		[ "$_left" -gt 0 ] || die "speaker not suspended after $WAIT s: $SINK_STATE"
+		_left=$((_left - 1))
+		sleep 1 || die "sleep failed"
+	done
+}
+
+# $1: expected volume, or empty to leave it unchecked. Fails as soon as something changes.
+holds() {
+	_check=0
+	while [ "$_check" -lt "$CHECKS" ]; do
+		sleep "$INTERVAL" || die "sleep failed"
+		no_streams
+		read_card
+		read_sink
+		[ "$PROFILE" = Speaker ] && [ "$SINK_STATE" = SUSPENDED ] || return 1
+		if [ -n "$1" ]; then
+			read_volume
+			[ "$VOLUME" = "$1" ] || return 1
+		fi
+		_check=$((_check + 1))
+	done
+}
+
+migrate() {
+	read_card
+	case "$PROFILE" in
+		Speaker) say "Already on Speaker. Nothing changed."; return ;;
+		off) ;;
+		*) die "active profile is $PROFILE, not the stale off; left alone" ;;
+	esac
+	[ "$READY" = yes ] || die "the card offers no available Speaker profile"
+	no_streams
+	pa set-card-profile "$CARD" Speaker || die "cannot select Speaker"
+	wait_suspended
+	holds "" || die "Speaker did not stay selected and suspended (profile $PROFILE, sink $SINK_STATE)"
+	say "Profile changed from off to Speaker. Checking idle volume."
+	volume
+}
+
+volume() {
+	_attempt=0
+	while [ "$_attempt" -lt "$ATTEMPTS" ]; do
+		_attempt=$((_attempt + 1))
+		read_card
+		[ "$PROFILE" = Speaker ] || die "active profile is $PROFILE, not Speaker"
+		wait_suspended			# a volume set before suspend did not last (24d)
+		read_volume
+		_before=$VOLUME
+		_target=$VOLUME
+		if [ "$VOLUME" -gt "$CAP" ]; then
+			_target=$CAP
+			pa set-sink-volume "$SINK" "$CAP" || die "cannot set the volume"
+		fi
+		if holds "$_target"; then
+			say "Volume was $_before, now $_target; stable and suspended."
+			return
+		fi
+		say "Attempt $_attempt: volume or sink changed, checking again."
+	done
+	die "volume not stable after $ATTEMPTS attempts; play nothing"
+}
+
+[ $# = 1 ] || usage
+case "$1" in migrate|volume) ;; *) usage ;; esac
+_uid=$(id -u) || die "cannot read the user ID"
+[ "$_uid" != 0 ] || die "run this as the desktop user, not root"
+"$1"
